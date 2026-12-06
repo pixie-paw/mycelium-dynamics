@@ -17,7 +17,19 @@ const GROUP_NOTES = {
   Start: "Only used when you press Reset.",
   View: "Only changes the drawing.",
 };
-const OPEN = new Set(["Growth", "Branching", "Response"]);
+const OPEN = new Set([]);
+// the 7 settings to reach for first, in the order you'd usually try them, with what each one does to the picture
+const KEY_SETTINGS = [
+  ["branch_len", "The size of the branches: short makes it bushy, long makes long runners."],
+  ["branch_angle", "How wide the mycelium fans out at every split."],
+  ["wiggle", "Straight lines or curly, searching ones."],
+  ["self_avoid", "Spread out over the floor or clump together."],
+  ["tip_speed", "How fast the whole thing grows."],
+  ["signal_reach", "How far a footstep or a touch travels through the network."],
+  ["resp_growth", "How strongly the mycelium reacts where the signal arrives."],
+];
+const KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
+const sync = {};                      // id -> functions that update every copy of that control
 
 let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
 let frame = null, paused = false, steps = [], touched = new Set();
@@ -73,6 +85,7 @@ function fmt(p, v) {
 }
 function setValue(p, v) {
   values[p.id] = v;
+  for (const f of sync[p.id] || []) f(v);
   localStorage.setItem(KEY, JSON.stringify(values));
   send({ type: "param", id: p.id, value: v });
   if (p.kind === "reset") { pendingReset.add(p.id); markPending(); }
@@ -82,6 +95,14 @@ function markPending() {
 }
 function buildPanel() {
   panel.innerHTML = "";
+  for (const k in sync) delete sync[k];
+  const key = document.createElement("section"); key.className = "key";
+  key.innerHTML = `<h2>Start here</h2><div class="group-note">The 7 settings that change the most. They're the same sliders as further down (marked ★), so moving one here moves that one too.</div>`;
+  for (const [id, why] of KEY_SETTINGS) {
+    const p = PARAMS.find(q => q.id === id);
+    if (p) key.appendChild(row(p, why));
+  }
+  panel.appendChild(key);
   const groups = {};
   for (const p of PARAMS) (groups[p.group] = groups[p.group] || []).push(p);
   for (const [g, list] of Object.entries(groups)) {
@@ -92,8 +113,9 @@ function buildPanel() {
     panel.appendChild(det);
   }
 }
-function row(p) {
-  const r = document.createElement("div"); r.className = "row";
+function row(p, why) {
+  const r = document.createElement("div"); r.className = "row" + (KEY_IDS.has(p.id) && !why ? " starred" : "");
+  const star = KEY_IDS.has(p.id) && !why ? `<span class="star" title="One of the 7 key settings">★</span>` : "";
   const tag = p.kind === "reset" ? `<span class="tag" data-id="${p.id}" title="Press Reset to use this">on reset</span>` : "";
   const v = values[p.id];
   if (p.type === "toggle") {
@@ -103,9 +125,10 @@ function row(p) {
     r.innerHTML = `<div class="top"><label>${p.label}${tag}</label></div><select>${p.options.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("")}</select><div class="hint">${p.hint}</div>`;
     r.querySelector("select").onchange = e => setValue(p, e.target.value);
   } else {
-    r.innerHTML = `<div class="top"><label>${p.label}${tag}</label><span class="val">${fmt(p, v)}</span></div>
-      <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}"><div class="hint">${p.hint}</div>`;
+    r.innerHTML = `<div class="top"><label>${star}${p.label}${tag}</label><span class="val">${fmt(p, v)}</span></div>
+      <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}"><div class="hint">${why || p.hint}</div>`;
     const inp = r.querySelector("input"), out = r.querySelector(".val");
+    (sync[p.id] = sync[p.id] || []).push(x => { if (parseFloat(inp.value) !== x) inp.value = x; out.textContent = fmt(p, x); });
     inp.oninput = () => { const x = parseFloat(inp.value); out.textContent = fmt(p, x); setValue(p, x); };
     inp.ondblclick = () => { inp.value = p.value; inp.oninput(); };   // double-click: back to default
   }
