@@ -74,7 +74,9 @@ function connect() {
       for (const id of touched) send({ type: "touch", id, on: true });
       if (paused) send({ type: "pause", on: true });
     } else if (m.type === "stats") {
-      statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${m.ms} ms/step`;
+      // while paused the model doesn't step, so "ms/step" would only measure packing the picture: say "paused" instead
+      const end = paused ? "paused" : `${m.ms} ms/step`;
+      statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${end}`;
     }
   };
   sock.onclose = () => { statusEl.textContent = "disconnected, retrying…"; setTimeout(connect, 1000); };
@@ -150,6 +152,7 @@ document.getElementById("reset").onclick = () => { send({ type: "reset" }); step
 document.getElementById("pause").onclick = e => {
   paused = !paused; e.target.classList.toggle("on", paused); e.target.textContent = paused ? "Play" : "Pause";
   send({ type: "pause", on: paused });
+  statusEl.textContent = statusEl.textContent.replace(/[\d.]+ ms\/step$|paused$/, paused ? "paused" : "…");
 };
 document.getElementById("defaults").onclick = () => {
   preset = ""; edited = false; localStorage.removeItem(PRESET_KEY);
