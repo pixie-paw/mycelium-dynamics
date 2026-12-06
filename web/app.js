@@ -186,9 +186,12 @@ function presetBox() {
     <a href="${SOURCES}" target="_blank" rel="noopener">Where they come from</a></div><div class="cards"></div>`;
   const cards = box.querySelector(".cards");
   for (const pr of PRESETS) {
-    const b = document.createElement("button"); b.className = "card"; b.dataset.id = pr.id;
-    b.innerHTML = `<b>${pr.name}</b><span>${pr.short}</span>`;
-    b.onclick = () => applyPreset(pr);
+    // a div, not a button, so the source links inside it can be clicked on their own
+    const b = document.createElement("div"); b.className = "card"; b.dataset.id = pr.id; b.tabIndex = 0; b.setAttribute("role", "button");
+    const links = (pr.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener">${s.label}</a>`).join(" · ");
+    b.innerHTML = `<b>${pr.name}</b><span>${pr.short}</span>` + (links ? `<small>Based on: ${links}</small>` : "");
+    b.onclick = e => { if (!e.target.closest("a")) applyPreset(pr); };
+    b.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); applyPreset(pr); } };
     cards.appendChild(b);
   }
   const none = document.createElement("button"); none.className = "card none"; none.dataset.id = "";
