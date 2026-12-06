@@ -368,5 +368,8 @@ function draw() {
   }
 }
 
+// the complexity and coverage readouts, once a second (readouts.js)
+setInterval(() => { if (window.Readouts && LAYOUT) Readouts.show(Readouts.measure(frame, LAYOUT)); }, 1000);
+
 connect();
 requestAnimationFrame(draw);
