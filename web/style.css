@@ -92,4 +92,8 @@ header { flex-wrap: wrap; row-gap: 8px; }
 
 .stone-count, .stone-chips { display: flex; gap: 4px; margin: 6px 0 4px; }
 .stone-count button, .stone-chips button { flex: 1; padding: 4px 0; }
-.stone-chips button:disabled { opacity: 0.4; cursor: default; }
+.stone-chips button.picked { border-color: #6b4a30; color: #c09070; }
+.stone-touch { display: flex; gap: 4px; align-items: center; margin: 2px 0 6px; }
+.stone-touch span { color: #f0b080; font-weight: 600; width: 46px; }
+.stone-touch button { flex: 1; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.key h2 .mini { float: right; font-size: 11px; font-weight: 400; padding: 1px 7px; }

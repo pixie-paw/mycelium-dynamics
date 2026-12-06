@@ -53,38 +53,75 @@ let frame = null, paused = false, steps = [], zone = [];   // zone: the bond zon
 const STONES_KEY = "mycelium-dynamics-stones", STONE_IDS = ["k1", "k2", "k3", "k4"];
 const SG = "Stone interaction";
 let active = JSON.parse(localStorage.getItem(STONES_KEY) || "[]").filter(i => STONE_IDS.includes(i));   // oldest first
+let picked = active.length ? active : ["k1", "k2"];   // the last stones you picked, used by the Touch buttons
 function setActive(ids) {
   active = ids;
+  if (ids.length) picked = ids;
   localStorage.setItem(STONES_KEY, JSON.stringify(active));
   send({ type: "stones", ids: active });
   markStones();
 }
 // how many stones: keep the newest ones, or add the next free stones in order
 function setCount(n) {
-  let ids = active.slice(Math.max(0, active.length - n));
+  const base = active.length ? active : picked;
+  let ids = base.slice(Math.max(0, base.length - n));
   for (const id of STONE_IDS) if (ids.length < n && !ids.includes(id)) ids.push(id);
   setActive(ids);
 }
 // picking a stone keeps the count the same: it replaces the stone that was picked longest ago
 function pickStone(id) {
-  if (active.includes(id) || !active.length) return;
+  if (!active.length) {                           // all off: only change which stones the Touch buttons use
+    if (!picked.includes(id)) { picked = [...picked.slice(1), id]; markStones(); }
+    return;
+  }
+  if (active.includes(id)) return;
   setActive([...active.slice(1), id]);
+}
+// a visitor's touch: the picked stones go on for a few seconds, then off again
+let touchTimer = null, touchTick = null;
+function touchFor(sec) {
+  clearTimeout(touchTimer); clearInterval(touchTick);
+  const ids = picked, wasOn = active.length > 0;
+  if (wasOn) setActive([]);                       // let go first, so the touch starts fresh
+  setTimeout(() => {
+    setActive(ids);
+    const end = performance.now() + sec * 1000;
+    const show = () => {
+      const left = Math.max(0, (end - performance.now()) / 1000);
+      for (const b of panel.querySelectorAll(".stone-touch button"))
+        b.textContent = +b.dataset.s === sec ? `${left.toFixed(1)} s…` : `${b.dataset.s} s`;
+    };
+    show(); touchTick = setInterval(show, 100);
+    touchTimer = setTimeout(() => {
+      clearInterval(touchTick); setActive([]);
+      for (const b of panel.querySelectorAll(".stone-touch button")) b.textContent = `${b.dataset.s} s`;
+    }, sec * 1000);
+  }, wasOn ? 300 : 0);
 }
 function markStones() {
   for (const b of panel.querySelectorAll(".stone-count button")) b.classList.toggle("on", +b.dataset.n === active.length);
   for (const b of panel.querySelectorAll(".stone-chips button")) {
+    // while all stones are off, the chips show (dimmer) which stones a Touch button will use
     b.classList.toggle("on", active.includes(b.dataset.id));
-    b.disabled = !active.length;
+    b.classList.toggle("picked", !active.length && picked.includes(b.dataset.id));
   }
 }
 function stoneBox() {
   const box = document.createElement("section"); box.className = "key stones-box";
-  box.innerHTML = `<h2>Stone interaction</h2>
-    <div class="group-note">How many stones are active, and which ones. Then pick what an active stone does: the templates below can be on together, so they mix.</div>
+  box.innerHTML = `<h2>Stone interaction <button class="mini" title="Put only the stone settings back to their defaults (the rest stays)">Defaults</button></h2>
+    <div class="group-note">Pick how many stones and which ones: they stay on. Or press a <b>Touch</b> button to put a hand on the picked stones for 1, 3 or 10 seconds, like a visitor would. The templates below say what a stone does, and they can be on together.</div>
     <div class="stone-count">${["Off", 1, 2, 3, 4].map((t, n) => `<button data-n="${n}">${t}</button>`).join("")}</div>
-    <div class="stone-chips">${STONE_IDS.map(id => `<button data-id="${id}" title="Make ${id} one of the active stones">${id}</button>`).join("")}</div>`;
+    <div class="stone-chips">${STONE_IDS.map(id => `<button data-id="${id}" title="Make ${id} one of the active stones">${id}</button>`).join("")}</div>
+    <div class="stone-touch"><span>Touch</span>${[1, 3, 10].map(t => `<button data-s="${t}" title="Switch the picked stones on for ${t} s, then off">${t} s</button>`).join("")}</div>`;
   box.querySelectorAll(".stone-count button").forEach(b => b.onclick = () => setCount(+b.dataset.n));
   box.querySelectorAll(".stone-chips button").forEach(b => b.onclick = () => pickStone(b.dataset.id));
+  box.querySelector("h2 .mini").onclick = () => {
+    const vals = {};
+    for (const p of PARAMS.filter(q => q.group === SG)) values[p.id] = vals[p.id] = p.value;
+    localStorage.setItem(KEY, JSON.stringify(values));
+    send({ type: "params", values: vals }); buildPanel();
+  };
+  box.querySelectorAll(".stone-touch button").forEach(b => b.onclick = () => touchFor(+b.dataset.s));
   for (const p of PARAMS.filter(q => q.group === SG)) box.appendChild(row(p));
   return box;
 }
