@@ -44,6 +44,15 @@ The tabs at the top switch between two ways of drawing the same mycelium. The gr
 
 Each view has its own address, so you can bookmark both. The point cloud is heavier to draw, so on a full floor it can drop below 60 fps. Fewer dots per cm helps.
 
+## Readouts: is it pleasant to look at?
+
+Above the floor there are two live numbers, updated every second. Hover them for an explanation. They turn green in their sweet spot.
+
+- **Complexity** is the fractal dimension of the pattern, measured by box counting (cover the floor with boxes from 2 to 64 cm and see how the number of boxes with a hypha in them grows as the boxes shrink). 1 is a single line, 2 is a filled floor. Research on "fractal fluency" by Richard Taylor and colleagues finds that people like natural patterns around 1.3 to 1.5 best. Shorter branches, more side branches and more wiggle push it up.
+- **Coverage** is how much of the floor has hyphae on it, counted in 4 cm cells (about the smallest gap you still see as empty floor). A third to a half leaves enough empty space for the floor not to read as noise. Die-back and max tips push it down.
+
+Both are worked out in the page from what it already draws, so they don't change the model.
+
 ## Presets
 
 At the top of the settings panel there are four presets: Guerrilla runners, Phalanx mat, Foraging network and Spiking nerves. Clicking one sets every slider for that look and starts the mycelium again. If you then move a slider, the preset says "(changed)", and clicking it again takes you back. "No preset" turns them off and goes back to the default settings. Picking a preset keeps your growth speed.
@@ -93,7 +102,7 @@ and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32
 - `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
 - `sim/mycelium.py` is the model.
 - `app.py` runs the model at 30 steps a second and streams it to the page.
-- `web/` is the page, and `web/presets.json` holds the presets. `web/pointcloud.js` is the v2 point cloud drawing.
+- `web/` is the page, and `web/presets.json` holds the presets. `web/pointcloud.js` is the v2 point cloud drawing, and `web/readouts.js` works out the two readouts.
 
 ## Limits
 
