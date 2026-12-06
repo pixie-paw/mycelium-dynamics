@@ -28,6 +28,15 @@ Templates
     around it shoot out "Flash speed" times faster, fading back over "Flash time", and one signal runs
     through the hyphae from the stone. The longer the touch, the further the reach and bond growth gets.
 
+"Idle cycle" (idle_*)
+    For when nobody touches a stone: one stone at a time grows a round bloom of hyphae from underneath it.
+    When the bloom has reached "Bloom size" all around, it waits a moment, slowly fades away, and the next
+    stone (k1, k2, k3, k4, k1, ...) starts its bloom. While someone touches a stone the cycle waits.
+
+"Footsteps grow toward the stone" (seek_*)
+    A footstep in the interaction zone sprouts a few hyphae at the foot that grow toward a stone: a touched
+    stone if there is one (the closest), otherwise the stone that is blooming in the idle cycle.
+
 "Pulse and feed" (pulse_on)
     The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse
     through the hyphae every few seconds (see Stones in the settings). Off by default.
@@ -276,6 +285,206 @@ class Flash:
         return []
 
 
+class Idle:
+    PARAMS = [
+        dict(id="idle_on", group=G, label="Idle cycle", type="toggle", value=True,
+             hint="While nobody touches a stone, one stone at a time grows a round bloom from underneath. When it's full it fades slowly and the next stone starts (k1, k2, k3, k4, ...)."),
+        dict(id="idle_radius", group=G, label="Bloom size", min=0.3, max=2.5, step=0.05, value=1.2, unit="m",
+             hint="How far the bloom reaches from the stone's rim. Hyphae stop at this edge, which gives the round outline."),
+        dict(id="idle_speed", group=G, label="Bloom speed", min=0.5, max=10, step=0.1, value=2, unit="×",
+             hint="How much faster the bloom grows than the rest of the mycelium."),
+        dict(id="idle_time", group=G, label="Bloom time", min=3, max=90, step=1, value=25, unit="s",
+             hint="How long a stone blooms before the bloom is shown and fades (it also waits until the bloom has reached its edge all around)."),
+        dict(id="idle_branch", group=G, label="Bloom density", min=3, max=40, step=0.5, value=14, unit="cm",
+             hint="How far a hypha in the outer part of the bloom grows before it splits. Small gives a dense, fine bloom, big gives a few long rays. The inner part doesn't split, so it stays a few thick veins."),
+        dict(id="idle_rate", group=G, label="Bloom tips per second", min=0, max=20, step=0.5, value=5,
+             hint="How many new hyphae keep sprouting from under the stone while it blooms. More gives a denser bloom with more thick veins."),
+        dict(id="idle_quiet", group=G, label="Quiet floor", type="toggle", value=True,
+             hint="During the idle cycle only the bloom (and footstep hyphae) grow. Everything else stops and slowly dies back, so the floor stays dark around the bloom."),
+        dict(id="idle_hold", group=G, label="Time to show the full bloom", min=0, max=30, step=0.5, value=4, unit="s"),
+        dict(id="idle_fade", group=G, label="Fade time", min=1, max=40, step=0.5, value=8, unit="s",
+             hint="How long the full bloom takes to fade away before the next stone starts."),
+    ]
+    ORDER = ["k1", "k2", "k3", "k4"]
+    SECTORS = 36
+
+    def __init__(self):
+        self.i, self.phase, self.t0, self.carry = 0, "grow", None, 0.0
+        self.quiet, self.burst = 99.0, True             # quiet: seconds since the last touch
+        self.n0 = 0                                     # the first node of this bloom (only its own nodes count)
+
+    def stone(self, model):
+        return next(s for s in model.L["stones"] if s["id"] == self.ORDER[self.i])
+
+    def _disc(self, model, s, R):
+        n = model.n
+        return np.hypot(model.nx[:n] - s["x"], model.ny[:n] - s["y"]) <= R
+
+    def _full(self, model, s, R):
+        """True when the bloom reaches (nearly) its edge in most directions."""
+        if getattr(model, "compactions", 0) != getattr(self, "seen", 0):   # v3 renumbered its nodes
+            self.seen = model.compactions
+            self.n0 = int((model.last_map[:self.n0] >= 0).sum())
+        n, n0 = model.n, min(self.n0, model.n)
+        dx, dy = model.nx[n0:n] - s["x"], model.ny[n0:n] - s["y"]
+        d = np.hypot(dx, dy)
+        edge = model.alive[n0:n] & (d >= R * 0.85) & (d <= R)
+        x, y = s["x"] + dx[edge], s["y"] + dy[edge]
+        inside = (x >= 0) & (x <= model.W) & (y >= 0) & (y <= model.H)    # sectors off the floor don't count
+        sec = ((np.arctan2(dy[edge], dx[edge]) + math.pi) / TAU * self.SECTORS).astype(int) % self.SECTORS
+        filled = len(set(sec[inside].tolist()))
+        possible = 0
+        for k in range(self.SECTORS):
+            a = (k + 0.5) / self.SECTORS * TAU - math.pi
+            px, py = s["x"] + math.cos(a) * R * 0.9, s["y"] + math.sin(a) * R * 0.9
+            possible += 0 <= px <= model.W and 0 <= py <= model.H
+        return filled >= 0.8 * max(1, possible)
+
+    def step(self, model, active, dt):
+        model.idle_stone, model.idle_phase = None, ""
+        model.extra_tips = 0
+        if not _p(model, "idle_on", True):
+            return []
+        # someone touches a stone: the cycle waits until nobody has touched one for 3 s
+        if active:
+            self.quiet = 0.0
+            if self.t0 is not None and self.phase != "fade":
+                # the bloom waits too, but keeps its round edge
+                s = self.stone(model)
+                R = model.L["stone_r"] + _p(model, "idle_radius", 1.2)
+                for tp in model.tips:
+                    if tp.goal is None and tp.fast <= 1.0 and R <= math.hypot(tp.x - s["x"], tp.y - s["y"]) <= R + 0.1:
+                        tp.energy = -1
+                model.tips = [tp for tp in model.tips if tp.energy > 0]
+            return []
+        self.quiet += dt
+        if self.quiet < 3.0:
+            return []
+        now, s = model.t, self.stone(model)
+        if self.t0 is None:
+            self.t0 = now
+        r = model.L["stone_r"]
+        R = r + _p(model, "idle_radius", 1.2)
+        age = now - self.t0
+        model.idle_stone, model.idle_phase = s["id"], self.phase
+        model.extra_tips = 300                            # a full bloom needs more tips than the rest
+        tips = model.tips
+        fan = _p(model, "idle_branch", 14) / 100.0
+
+        if self.phase == "grow":
+            k = 18 if self.burst else 0
+            if self.burst:
+                self.n0 = model.n
+            self.burst = False
+            self.carry += _p(model, "idle_rate", 5) * dt
+            k += int(self.carry); self.carry -= int(self.carry)
+            for _ in range(k):
+                h = model.rng.uniform(0, TAU)
+                x, y = s["x"] + math.cos(h) * (r + 0.02), s["y"] + math.sin(h) * (r + 0.02)
+                node = model._add_node(x, y, -1, -1)
+                if node >= 0:
+                    model._add_tip(x, y, h, node)
+            if model.steps % 15 == 0 and ((age >= _p(model, "idle_time", 25) and self._full(model, s, R)) or age > 120):
+                self.phase, self.t0 = "show", now
+        elif self.phase == "show" and age >= _p(model, "idle_hold", 4):
+            self.phase, self.t0 = "fade", now
+        elif self.phase == "fade":
+            T = _p(model, "idle_fade", 8)
+            disc = self._disc(model, s, R + 0.05)
+            model.fused[:model.n][disc] = 0.0             # nothing keeps the bloom alive any more
+            w = model.width[:model.n]
+            w[disc] *= math.exp(-dt * 4.1 / T)             # thick veins (about 3 mm) are gone after T
+            if age >= T:
+                w[disc] = np.minimum(w[disc], 0.04)        # the next thinning step removes what's left
+                self.phase, self.t0 = "grow", now
+                self.i = (self.i + 1) % len(self.ORDER)
+                self.carry, self.burst = 0.0, True
+
+        # inside the bloom: grow outward and fast. Past its edge: stop (that draws the round outline).
+        # While it fades, nothing grows in it.
+        if tips:
+            for tp in tips:
+                d = math.hypot(tp.x - s["x"], tp.y - s["y"])
+                if d > R + 0.05 or tp.goal is not None:
+                    continue
+                if self.phase == "fade":
+                    tp.energy = -1
+                elif d >= R:
+                    tp.energy = -1
+                else:
+                    out = math.atan2(tp.y - s["y"], tp.x - s["x"])
+                    tp.h += math.sin(out - tp.h) * 1.5 * dt
+                    tp.fast = max(tp.fast, float(_p(model, "idle_speed", 2)))
+                    if d < r + (R - r) * 0.3:
+                        tp.to_branch = max(tp.to_branch, 0.03)      # the inner part: veins, no splitting
+                    elif tp.to_branch > fan:
+                        tp.to_branch = fan * (0.5 + model.rng.random())
+                    tp.energy = max(tp.energy, 1.0)
+            # quiet floor: outside the bloom only footstep hyphae keep growing
+            if _p(model, "idle_quiet", True):
+                for tp in tips:
+                    if tp.goal is None and math.hypot(tp.x - s["x"], tp.y - s["y"]) > R + 0.05:
+                        tp.energy = -1
+            model.tips = [tp for tp in tips if tp.energy > 0]
+        return []
+
+
+class Seek:
+    PARAMS = [
+        dict(id="seek_on", group=G, label="Footsteps grow toward the stone", type="toggle", value=True,
+             hint="A footstep in the interaction zone sprouts hyphae at the foot that grow toward a stone: the closest touched stone, or else the stone that is blooming in the idle cycle."),
+        dict(id="seek_tips", group=G, label="Hyphae per footstep", min=0, max=20, step=1, value=4),
+        dict(id="seek_speed", group=G, label="Footstep hyphae speed", min=1, max=15, step=0.5, value=6, unit="×",
+             hint="How much faster the footstep hyphae grow than the rest, so people see them leave their feet."),
+        dict(id="seek_pull", group=G, label="Pull toward the stone", min=0, max=8, step=0.1, value=2.5,
+             hint="How hard they turn toward the stone. Low lets them wander on the way, high makes straight lines."),
+    ]
+
+    def target(self, model, active, x, y):
+        st = [s for s in model.L["stones"] if s["id"] in active]
+        if not st and getattr(model, "idle_stone", None):
+            st = [s for s in model.L["stones"] if s["id"] == model.idle_stone]
+        if not st:
+            return None
+        return min(st, key=lambda s: (s["x"] - x) ** 2 + (s["y"] - y) ** 2)
+
+    def footstep(self, model, active, x, y):
+        if not _p(model, "seek_on", True):
+            return
+        s = self.target(model, active, x, y)
+        if s is None:
+            return
+        aim = math.atan2(s["y"] - y, s["x"] - x)
+        node = model._add_node(x, y, -1, -1)
+        if node < 0:
+            return
+        for _ in range(int(_p(model, "seek_tips", 5))):
+            before = len(model.tips)
+            model._add_tip(x, y, aim + model.rng.uniform(-0.9, 0.9), node)
+            if len(model.tips) > before:
+                model.tips[-1].goal = s["id"]
+
+    def step(self, model, active, dt):
+        stones = {s["id"]: s for s in model.L["stones"]}
+        r = model.L["stone_r"]
+        pull, fast = _p(model, "seek_pull", 2.5), float(_p(model, "seek_speed", 6))
+        for tp in model.tips:
+            if tp.goal is None:
+                continue
+            s = stones[tp.goal]
+            d = math.hypot(s["x"] - tp.x, s["y"] - tp.y)
+            if d < r + 0.06:
+                tp.goal = None                            # arrived: from here on it's a normal hypha
+                continue
+            want = math.atan2(s["y"] - tp.y, s["x"] - tp.x)
+            tp.h += math.sin(want - tp.h) * pull * dt
+            tp.fast = max(tp.fast, fast)
+            tp.energy = max(tp.energy, 1.0)
+            if tp.to_branch < 0.15:
+                tp.to_branch = 0.15 + 0.25 * model.rng.random()   # few, long splits: a few strands, not a sheet
+        return []
+
+
 class Pulse:
     PARAMS = [
         dict(id="pulse_on", group=G, label="Pulse and feed", type="toggle", value=False,
@@ -291,7 +500,7 @@ class Pulse:
         return []
 
 
-TEMPLATES = [Reach, Bond, Flash, Pulse]   # in this order: Bond resets the speed, Flash adds to it
+TEMPLATES = [Reach, Bond, Flash, Idle, Seek, Pulse]   # in this order: Bond resets the speed, Flash adds to it
 PARAMS = [p for t in TEMPLATES for p in t.PARAMS]
 
 
@@ -310,6 +519,11 @@ class StoneInteractions:
     def reset(self):
         self.templates = [t() for t in TEMPLATES]       # so the stones sprout and flash again after a Reset
         self.since = {}
+
+    def footstep(self, model, x, y):
+        for t in self.templates:
+            if hasattr(t, "footstep"):
+                t.footstep(model, self.active, x, y)
 
     def step(self, model, dt):
         dts = dt * model.P["time_scale"]

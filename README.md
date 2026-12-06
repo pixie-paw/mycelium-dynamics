@@ -104,7 +104,9 @@ What an active stone does is set by **templates** in `sim/interactions.py`. Each
 
    Tick "Show the zone" to see it as a faint thin outline. It's only a guide, and off by default.
 3. **Touch flash** (on by default). Made so a 1 second touch is already visible: the moment a stone turns on, the tips within "Flash reach" of it grow "Flash speed" times faster (12× by default), fading back to normal over "Flash time", and one signal runs through the hyphae from the stone (the orange tint). A longer touch keeps "Reach for each other" and the bond zone going, so a 10 second touch grows a real bond between the stones.
-4. **Pulse and feed** (off by default). The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse every "Time between pulses" (settings in the Stones group).
+4. **Idle cycle** (on by default). For when nobody touches a stone. One stone at a time grows a round bloom from underneath it: a few thick veins inside ("Bloom density" only lets hyphae split in the outer part) and a fine fan at the edge, which stops at "Bloom size". After "Bloom time" (once the bloom has reached its edge all around) it shows the full bloom for a few seconds, fades away over "Fade time", and the next stone starts (k1, k2, k3, k4, k1, ...). "Quiet floor" stops everything else from growing meanwhile, so the bloom is the only thing on the dark floor. When someone touches a stone, the cycle waits until nobody has touched one for 3 seconds. The panel shows which stone is blooming.
+5. **Footsteps grow toward the stone** (on by default). Every footstep in the interaction zone sprouts a few hyphae at the foot ("Hyphae per footstep") that grow fast toward a stone: the closest touched stone, or else the stone that is blooming. When they arrive they turn into normal hyphae.
+6. **Pulse and feed** (off by default). The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse every "Time between pulses" (settings in the Stones group).
 
 A new template is a small class with a `step()` and its own `PARAMS`, added to `TEMPLATES` in `sim/interactions.py`. Its settings show up in the box automatically.
 
@@ -136,6 +138,10 @@ The page talks to the model over a websocket at `ws://localhost:8765/ws`. One st
 and `{"type": "stones", "ids": ["k1", "k3"]}` sets all the active stones at once (that's what the page sends).
 
 and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32s (or the tracking) can send the same messages instead of the mouse.
+
+## Looking at your settings
+
+Whenever a setting changes, the server writes all the current settings of the page to `settings-live.json` (not in git). So if you like what you see, the settings that made it are in that file, and they can be turned into a preset.
 
 ## Files
 

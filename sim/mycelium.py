@@ -50,7 +50,7 @@ TAU = 2 * math.pi
 
 
 class Tip:
-    __slots__ = ("x", "y", "h", "node", "energy", "to_branch", "grown", "ox", "oy", "boost", "bsrc", "id", "incoming", "fast")
+    __slots__ = ("x", "y", "h", "node", "energy", "to_branch", "grown", "ox", "oy", "boost", "bsrc", "id", "incoming", "fast", "goal")
 
     def __init__(self, x, y, h, node, energy, to_branch, tid):
         self.x, self.y, self.h, self.node = x, y, h, node
@@ -62,6 +62,7 @@ class Tip:
         self.incoming = []                   # signals on their way to this tip: (arrival time, strength, source)
         self.id = tid
         self.fast = 1.0                      # speed multiplier from a stone interaction (the bond zone)
+        self.goal = None                     # a stone this tip is heading for (footstep branches), or None
 
 
 class Mycelium:
@@ -96,6 +97,7 @@ class Mycelium:
         self.next_tip = 0
         self.touched = set()
         self.last_pulse = {}
+        self.extra_tips = 0                                  # room for more tips, given by a stone interaction (the idle bloom)
         self.steps = 0
         # food grid
         self.fc, self.fr = int(math.ceil(self.W / FOOD_CELL)), int(math.ceil(self.H / FOOD_CELL))
@@ -175,7 +177,7 @@ class Mycelium:
 
     def _add_tip(self, x, y, h, node):
         P = self.P
-        if len(self.tips) >= P["max_tips"]:
+        if len(self.tips) >= P["max_tips"] + self.extra_tips:
             return
         self.next_tip += 1
         self.tips.append(Tip(x, y, h, node, 1.0, self._branch_length(), self.next_tip))
@@ -314,10 +316,11 @@ class Mycelium:
                 tip.energy *= 0.6
                 tip.to_branch = self._branch_length() / boost_branch
                 new_tips[-1].boost, new_tips[-1].bsrc, new_tips[-1].incoming = tip.boost, tip.bsrc, list(tip.incoming)
+                new_tips[-1].goal = tip.goal
 
         self.tips = [tp for tp in self.tips if tp.energy > 0]
         for tp in new_tips:
-            if len(self.tips) >= P["max_tips"]:
+            if len(self.tips) >= P["max_tips"] + self.extra_tips:
                 break
             self.next_tip += 1
             tp.id = self.next_tip

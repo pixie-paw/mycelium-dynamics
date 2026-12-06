@@ -194,6 +194,8 @@ class Organism(Mycelium):
         m = np.full(n, -1, np.int64)
         m[keep] = np.arange(len(keep))
         k = len(keep)
+        self.compactions = getattr(self, "compactions", 0) + 1
+        self.last_map = m                                   # old index -> new index, for anyone holding node numbers
         for arr in (self.nx, self.ny, self.width, self.owner, self.fused, self.sig_t, self.sig_a):
             arr[:k] = arr[keep]
         self.sig_src[:k] = self.sig_src[keep]

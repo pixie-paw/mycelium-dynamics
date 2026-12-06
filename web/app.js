@@ -47,7 +47,7 @@ fetch("/web/presets.json").then(r => r.json()).then(d => { PRESETS = d.presets; 
 const sync = {};                      // id -> functions that update every copy of that control
 
 let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
-let frame = null, paused = false, steps = [], zone = [];   // zone: the bond zone outline (when shown)
+let frame = null, paused = false, steps = [], zone = [], idle = [null, ""];   // zone: the bond zone outline (when shown)
 
 // ---------------- active stones (switched on in the panel, later by the ESP32s) ----------------
 const STONES_KEY = "mycelium-dynamics-stones", STONE_IDS = ["k1", "k2", "k3", "k4"];
@@ -112,6 +112,7 @@ function stoneBox() {
     <div class="group-note">Pick how many stones and which ones: they stay on. Or press a <b>Touch</b> button to put a hand on the picked stones for 1, 3 or 10 seconds, like a visitor would. The templates below say what a stone does, and they can be on together.</div>
     <div class="stone-count">${["Off", 1, 2, 3, 4].map((t, n) => `<button data-n="${n}">${t}</button>`).join("")}</div>
     <div class="stone-chips">${STONE_IDS.map(id => `<button data-id="${id}" title="Make ${id} one of the active stones">${id}</button>`).join("")}</div>
+    <div class="idle-state"></div>
     <div class="stone-touch"><span>Touch</span>${[1, 3, 10].map(t => `<button data-s="${t}" title="Switch the picked stones on for ${t} s, then off">${t} s</button>`).join("")}</div>`;
   box.querySelectorAll(".stone-count button").forEach(b => b.onclick = () => setCount(+b.dataset.n));
   box.querySelectorAll(".stone-chips button").forEach(b => b.onclick = () => pickStone(b.dataset.id));
@@ -170,6 +171,10 @@ function connect() {
       if (paused) send({ type: "pause", on: true });
     } else if (m.type === "stats") {
       zone = m.zone || [];
+      idle = m.idle || [null, ""];
+      const ie = panel.querySelector(".idle-state");
+      if (ie) ie.textContent = idle[0] ? `Idle cycle: ${idle[0]} is ${{ grow: "blooming", show: "showing its bloom", fade: "fading" }[idle[1]] || idle[1]}`
+        : values.idle_on ? (active.length ? "Idle cycle: waiting, a stone is touched" : "Idle cycle: starting…") : "Idle cycle is off";
       // while paused the model doesn't step, so "ms/step" would only measure packing the picture: say "paused" instead
       const end = paused ? "paused" : `${m.ms} ms/step`;
       statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${end}`;
@@ -471,7 +476,7 @@ function draw() {
   // stones, drawn on top so the hyphae start at their edge
   for (const s of LAYOUT.stones) {
     // an active stone only gets a lighter outline and label, nothing around it
-    const on = active.includes(s.id);
+    const on = active.includes(s.id) || idle[0] === s.id;
     ctx.fillStyle = "#202020"; ctx.strokeStyle = on ? "#bdb5a6" : "#555"; ctx.lineWidth = on ? 1.5 : 1;
     ctx.beginPath(); ctx.arc(s.x * S, s.y * S, LAYOUT.stone_r * S, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = on ? "#e8e0d0" : "#888"; ctx.font = "11px system-ui"; ctx.textAlign = "center";
