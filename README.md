@@ -35,9 +35,20 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 - **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
 - Your settings are saved in the browser, so they survive a reload.
 
-## Two views
+## v3 Organisms
 
-The tabs at the top switch between two ways of drawing the same mycelium. The growth, the presets and all the physics settings are shared, only the drawing changes.
+The third tab, **v3 Organisms** (http://localhost:8765/#organism), runs a different growth model, built on top of the natural one in `sim/organism.py`. v1 and v2 don't change. It's inspired by how a slime mould grows from above: a dense core, thick veins that split into thinner ones, and rounded lobes at the edge.
+
+- **Every start point is one organism with an edge.** The edge moves outward at "Edge speed" and has "Lobes" (petals) with a "Lobe depth". Tips that reach the edge wait there, so they pile up along it, and tips keep pointing away from their organism's middle ("Outward pull").
+- **Veins.** Fused hyphae only stay alive for "Vein memory" seconds unless they lead to a growing tip. So behind the edge only a few thick veins stay.
+- **Max coverage** (default 68%). Near the limit the edges slow down and side branches stop. Over it, the edges pull back and die-back gets stronger. It settles just under the limit and keeps slowly "Breathing".
+- **Reacting.** A tip that a signal reaches may cross the edge, so steps and touched stones make hyphae break out of the outline.
+
+v3 keeps its own settings (separate from v1 and v2), and the 4 presets only show in v1 and v2. Switching between v3 and the other tabs starts a fresh mycelium, because it's a different model. At 68% coverage the organisms grow into each other. Below about 45% they stay separate, flower-like shapes.
+
+## v1 and v2: two views of the natural model
+
+v1 and v2 are two ways of drawing the same natural mycelium. The growth, the presets and all the physics settings are shared, only the drawing changes.
 
 - **v1 Lines** (http://localhost:8765/#lines) is the first version: plain lines, thicker where the hyphae carry more.
 - **v2 Point cloud** (http://localhost:8765/#pointcloud) draws every hypha as a trail of fine dots, like a LiDAR scan. Busy cords get more dots, and a scan line sweeps across the floor and lights up the dots it passes. It has its own "Point cloud look" settings at the top of the panel (dot density, scan noise, dot size, scan speed, fade). Those stay in the browser and don't touch the model.

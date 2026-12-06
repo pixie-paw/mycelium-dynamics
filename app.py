@@ -18,7 +18,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from sim.mycelium import Mycelium
+from sim.organism import Organism, PARAMS as ORGANISM_PARAMS
 from sim.params import PARAMS, LAYOUT
+
+# which model a page gets: v1 and v2 draw the natural model, v3 the organisms
+MODELS = {"natural": (Mycelium, PARAMS), "organism": (Organism, ORGANISM_PARAMS)}
 
 HERE = Path(__file__).parent
 FPS = 30
@@ -32,10 +36,11 @@ def index():
 
 
 @app.websocket("/ws")
-async def ws(sock: WebSocket):
+async def ws(sock: WebSocket, model: str = "natural"):
     await sock.accept()
-    model = Mycelium()
-    await sock.send_text(json.dumps(dict(type="setup", params=PARAMS, layout=LAYOUT)))
+    kind, params = MODELS.get(model, MODELS["natural"])
+    model = kind()
+    await sock.send_text(json.dumps(dict(type="setup", params=params, layout=LAYOUT)))
     paused = False
 
     async def receive():
