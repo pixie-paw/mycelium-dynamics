@@ -146,7 +146,13 @@ class Organism(Mycelium):
             fan = r > base[near] + (edge - base[near]) * user["fan_zone"]
             fan_len = user["fan_branch"] / 100.0
             gap = user["gap"] / 100.0
+            # around an active stone the stone interaction decides the direction, not the organism
+            inzone = np.zeros(len(tips), bool)
+            for (zx, zy, zr) in getattr(self, "stone_zones", []):
+                inzone |= np.hypot(tx - zx, ty - zy) <= zr
             for i, tp in enumerate(tips):
+                if inzone[i]:
+                    continue
                 tp.h = float(th0[i])
                 if fan[i]:
                     if tp.to_branch > fan_len:

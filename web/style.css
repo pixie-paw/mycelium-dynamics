@@ -89,3 +89,7 @@ header { flex-wrap: wrap; row-gap: 8px; }
 .steps-toggle { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #5a3a22; border-radius: 6px; background: #241c15; color: #f0b080; font-weight: 600; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
 .steps-toggle input { accent-color: #d98a4a; margin: 0; }
 .steps-toggle:has(input:not(:checked)) { color: #888; border-color: #3a3a3a; background: #1e1e1e; }
+
+.stone-count, .stone-chips { display: flex; gap: 4px; margin: 6px 0 4px; }
+.stone-count button, .stone-chips button { flex: 1; padding: 4px 0; }
+.stone-chips button:disabled { opacity: 0.4; cursor: default; }
