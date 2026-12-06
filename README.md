@@ -40,11 +40,13 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 The third tab, **v3 Organisms** (http://localhost:8765/#organism), runs a different growth model, built on top of the natural one in `sim/organism.py`. v1 and v2 don't change. It's inspired by how a slime mould grows from above: a dense core, thick veins that split into thinner ones, and rounded lobes at the edge.
 
 - **Every start point is one organism with an edge.** The edge moves outward at "Edge speed" and has "Lobes" (petals) with a "Lobe depth". Tips that reach the edge wait there, so they pile up along it, and tips keep pointing away from their organism's middle ("Outward pull").
+- **Territories.** Organisms grow toward each other but stop a "Gap between organisms" apart, like fungal colonies on a plate, and never get bigger than "Max organism size". So there's always empty floor between them.
+- **Fans.** Tips only split in the outer part of an organism ("Fan zone", "Fan density"), so the inside stays a few clean veins and the edge gets dense fans. Tips that reach the edge can run along it for a few cm ("Edge band"), which draws the rounded rim of the lobes.
 - **Veins.** Fused hyphae only stay alive for "Vein memory" seconds unless they lead to a growing tip. So behind the edge only a few thick veins stay.
 - **Max coverage** (default 68%). Near the limit the edges slow down and side branches stop. Over it, the edges pull back and die-back gets stronger. It settles just under the limit and keeps slowly "Breathing".
 - **Reacting.** A tip that a signal reaches may cross the edge, so steps and touched stones make hyphae break out of the outline.
 
-v3 keeps its own settings (separate from v1 and v2), and the 4 presets only show in v1 and v2. Switching between v3 and the other tabs starts a fresh mycelium, because it's a different model. At 68% coverage the organisms grow into each other. Below about 45% they stay separate, flower-like shapes.
+v3 keeps its own settings (separate from v1 and v2), and the 4 presets only show in v1 and v2. Switching between v3 and the other tabs starts a fresh mycelium, because it's a different model. With the territories and the max size, it settles around 30 to 45% coverage on its own, well under the 68% limit. "Avoid own hyphae" is 0 in v3, because on the 5 cm grid it pushes tips along the x and y axes and draws straight crosses through the organisms.
 
 ## v1 and v2: two views of the natural model
 
