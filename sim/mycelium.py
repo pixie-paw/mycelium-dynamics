@@ -50,7 +50,7 @@ TAU = 2 * math.pi
 
 
 class Tip:
-    __slots__ = ("x", "y", "h", "node", "energy", "to_branch", "grown", "ox", "oy", "boost", "bsrc", "id", "incoming")
+    __slots__ = ("x", "y", "h", "node", "energy", "to_branch", "grown", "ox", "oy", "boost", "bsrc", "id", "incoming", "fast")
 
     def __init__(self, x, y, h, node, energy, to_branch, tid):
         self.x, self.y, self.h, self.node = x, y, h, node
@@ -61,6 +61,7 @@ class Tip:
         self.bsrc = None                     # where that signal came from
         self.incoming = []                   # signals on their way to this tip: (arrival time, strength, source)
         self.id = tid
+        self.fast = 1.0                      # speed multiplier from a stone interaction (the bond zone)
 
 
 class Mycelium:
@@ -250,7 +251,7 @@ class Mycelium:
             take = min(food[j, i], food[j, i] * P["uptake"] * 0.3 * dt)
             food[j, i] -= take
             tip.energy = min(1.5, tip.energy + take + P["support"] * 0.05 * dt)
-            speed = v_max * min(1.0, tip.energy) * max(0.0, 1 + P["resp_growth"] * tip.boost)
+            speed = v_max * min(1.0, tip.energy) * max(0.0, 1 + P["resp_growth"] * tip.boost) * tip.fast
             if speed <= 0:
                 continue                          # stopped by a signal (Growth change = -1)
             ds = speed * dt
