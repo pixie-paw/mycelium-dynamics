@@ -89,7 +89,7 @@ function fmt(p, v) {
 }
 function setValue(p, v) {
   values[p.id] = v;
-  if (preset && !edited) { edited = true; markPreset(); }
+  if (preset && !edited && p.id !== "time_scale") { edited = true; markPreset(); }
   for (const f of sync[p.id] || []) f(v);
   localStorage.setItem(KEY, JSON.stringify(values));
   send({ type: "param", id: p.id, value: v });
@@ -101,6 +101,7 @@ function markPending() {
 function buildPanel() {
   panel.innerHTML = "";
   for (const k in sync) delete sync[k];
+  hookSpeed();
   const key = document.createElement("section"); key.className = "key";
   key.innerHTML = `<h2>Start here</h2><div class="group-note">The 7 settings that change the most. They're the same sliders as further down (marked ★), so moving one here moves that one too.</div>`;
   for (const [id, why] of KEY_SETTINGS) {
@@ -154,18 +155,34 @@ document.getElementById("defaults").onclick = () => {
   pendingReset.clear(); buildPanel();
 };
 
+// ---------------- the growth speed slider in the top bar (the "Time speed" setting) ----------------
+const speedIn = document.getElementById("speed"), speedOut = document.getElementById("speed-val");
+function hookSpeed() {
+  const p = PARAMS.find(q => q.id === "time_scale");
+  if (!p) return;
+  const show = x => { speedIn.value = x; speedOut.textContent = Number(x).toFixed(1) + "×"; };
+  show(values.time_scale);
+  (sync.time_scale = sync.time_scale || []).push(show);
+  speedIn.oninput = () => setValue(p, parseFloat(speedIn.value));
+  speedIn.ondblclick = () => setValue(p, p.value);
+}
+
 // ---------------- presets: whole sets of settings for one kind of look (web/presets.json) ----------------
+// pr = null means no preset: just the default settings. The growth speed is left as it is either way.
 function applyPreset(pr) {
+  const speed = values.time_scale;
   for (const p of PARAMS) values[p.id] = p.value;          // every preset starts from the defaults
-  Object.assign(values, pr.values);
-  preset = pr.id; edited = false;
-  localStorage.setItem(KEY, JSON.stringify(values)); localStorage.setItem(PRESET_KEY, preset);
+  if (pr) Object.assign(values, pr.values);
+  values.time_scale = speed;
+  preset = pr ? pr.id : ""; edited = false;
+  localStorage.setItem(KEY, JSON.stringify(values));
+  pr ? localStorage.setItem(PRESET_KEY, preset) : localStorage.removeItem(PRESET_KEY);
   send({ type: "params", values }); send({ type: "reset" });
   steps = []; pendingReset.clear(); buildPanel();
 }
 function presetBox() {
   const box = document.createElement("section"); box.className = "presets";
-  box.innerHTML = `<h2>Presets</h2><div class="group-note">Four very different kinds of mycelium. Picking one sets all the sliders and starts again.
+  box.innerHTML = `<h2>Presets</h2><div class="group-note">Four very different kinds of mycelium. Picking one sets all the sliders and starts again. It keeps your growth speed.
     <a href="${SOURCES}" target="_blank" rel="noopener">Where they come from</a></div><div class="cards"></div>`;
   const cards = box.querySelector(".cards");
   for (const pr of PRESETS) {
@@ -174,6 +191,10 @@ function presetBox() {
     b.onclick = () => applyPreset(pr);
     cards.appendChild(b);
   }
+  const none = document.createElement("button"); none.className = "card none"; none.dataset.id = "";
+  none.innerHTML = `<b>No preset</b><span>Turns the presets off and goes back to the default settings.</span>`;
+  none.onclick = () => applyPreset(null);
+  cards.appendChild(none);
   setTimeout(markPreset);
   return box;
 }
@@ -181,7 +202,7 @@ function markPreset() {
   for (const c of panel.querySelectorAll(".card")) {
     const on = c.dataset.id === preset;
     c.classList.toggle("on", on);
-    c.classList.toggle("edited", on && edited);
+    c.classList.toggle("edited", on && edited && c.dataset.id !== "");
     c.title = on && edited ? "You changed some sliders since picking this preset. Click to go back to it." : "";
   }
 }

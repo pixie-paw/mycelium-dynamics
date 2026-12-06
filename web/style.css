@@ -54,3 +54,8 @@ summary { cursor: pointer; font-weight: 600; padding: 4px 0; color: #eee; }
 .card.on { border-color: #d98a4a; background: #2c2016; }
 .card.on b { color: #f0b080; }
 .card.edited b::after { content: " (changed)"; font-weight: 400; color: #a08a78; }
+
+.speed { display: flex; align-items: center; gap: 8px; white-space: nowrap; padding: 4px 10px; border: 1px solid #5a3a22; border-radius: 6px; background: #241c15; color: #f0b080; font-weight: 600; }
+.speed input { width: 140px; accent-color: #d98a4a; }
+.speed span { font-variant-numeric: tabular-nums; min-width: 34px; }
+.card.none { grid-column: 1 / -1; }

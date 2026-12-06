@@ -30,13 +30,14 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 
 - Move the mouse over the **interaction zone** (the left part) to walk. Every 35 cm of mouse movement is a footstep, landing a bit left and right of your path like real feet. A click there is a single footstep. Hold Shift to move without stepping.
 - Click a **stone** on the main canvas to put your hand on it, click again to take it off. A touched stone turns orange.
+- **Growth speed** in the top bar makes everything grow and react faster or slower at once, without changing how it grows. It's the same as "Time speed" in the Growth group, and double-clicking it puts it back to 1×.
 - **Reset** starts the mycelium again. Settings marked "on reset" only do something after you press it.
 - **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
 - Your settings are saved in the browser, so they survive a reload.
 
 ## Presets
 
-At the top of the settings panel there are four presets: Guerrilla runners, Phalanx mat, Foraging network and Spiking nerves. Clicking one sets every slider for that look and starts the mycelium again. If you then move a slider, the preset says "(changed)", and clicking it again takes you back.
+At the top of the settings panel there are four presets: Guerrilla runners, Phalanx mat, Foraging network and Spiking nerves. Clicking one sets every slider for that look and starts the mycelium again. If you then move a slider, the preset says "(changed)", and clicking it again takes you back. "No preset" turns them off and goes back to the default settings. Picking a preset keeps your growth speed.
 
 The presets live in `web/presets.json`, our small preset database. [PRESETS.md](PRESETS.md) explains each one and links the research behind it.
 
