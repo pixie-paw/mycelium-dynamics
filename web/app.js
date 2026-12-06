@@ -109,6 +109,7 @@ function buildPanel() {
     if (p) key.appendChild(row(p, why));
   }
   panel.prepend(presetBox());
+  if (view === "pointcloud" && window.PointCloud) panel.prepend(PointCloud.panel(row));
   panel.appendChild(key);
   const groups = {};
   for (const p of PARAMS) (groups[p.group] = groups[p.group] || []).push(p);
@@ -120,23 +121,26 @@ function buildPanel() {
     panel.appendChild(det);
   }
 }
-function row(p, why) {
-  const r = document.createElement("div"); r.className = "row" + (KEY_IDS.has(p.id) && !why ? " starred" : "");
-  const star = KEY_IDS.has(p.id) && !why ? `<span class="star" title="One of the 7 key settings">★</span>` : "";
+// a slider, toggle or dropdown for one setting. onSet and store are for settings that only live
+// in the browser (the point cloud look): they're not sent to the model.
+function row(p, why, onSet, store) {
+  const own = !!onSet, set = own ? onSet : setValue, vals = store || values;
+  const r = document.createElement("div"); r.className = "row" + (!own && KEY_IDS.has(p.id) && !why ? " starred" : "");
+  const star = !own && KEY_IDS.has(p.id) && !why ? `<span class="star" title="One of the 7 key settings">★</span>` : "";
   const tag = p.kind === "reset" ? `<span class="tag" data-id="${p.id}" title="Press Reset to use this">on reset</span>` : "";
-  const v = values[p.id];
+  const v = vals[p.id];
   if (p.type === "toggle") {
     r.innerHTML = `<label class="toggle"><input type="checkbox" ${v ? "checked" : ""}> ${p.label}${tag}</label><div class="hint">${p.hint}</div>`;
-    r.querySelector("input").onchange = e => setValue(p, e.target.checked);
+    r.querySelector("input").onchange = e => set(p, e.target.checked);
   } else if (p.type === "select") {
     r.innerHTML = `<div class="top"><label>${p.label}${tag}</label></div><select>${p.options.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("")}</select><div class="hint">${p.hint}</div>`;
-    r.querySelector("select").onchange = e => setValue(p, e.target.value);
+    r.querySelector("select").onchange = e => set(p, e.target.value);
   } else {
     r.innerHTML = `<div class="top"><label>${star}${p.label}${tag}</label><span class="val">${fmt(p, v)}</span></div>
       <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}"><div class="hint">${why || p.hint}</div>`;
     const inp = r.querySelector("input"), out = r.querySelector(".val");
-    (sync[p.id] = sync[p.id] || []).push(x => { if (parseFloat(inp.value) !== x) inp.value = x; out.textContent = fmt(p, x); });
-    inp.oninput = () => { const x = parseFloat(inp.value); out.textContent = fmt(p, x); setValue(p, x); };
+    if (!own) (sync[p.id] = sync[p.id] || []).push(x => { if (parseFloat(inp.value) !== x) inp.value = x; out.textContent = fmt(p, x); });
+    inp.oninput = () => { const x = parseFloat(inp.value); out.textContent = fmt(p, x); set(p, x); };
     inp.ondblclick = () => { inp.value = p.value; inp.oninput(); };   // double-click: back to default
   }
   return r;
@@ -210,6 +214,18 @@ function markPreset() {
   }
 }
 
+// ---------------- two views of the same mycelium: v1 lines, v2 point cloud ----------------
+// The view is in the address (#lines or #pointcloud), so each one can be bookmarked and reloads where you were.
+let view = location.hash === "#pointcloud" ? "pointcloud" : "lines";
+function setView(v) {
+  view = v;
+  if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
+  for (const t of document.querySelectorAll(".views a")) t.classList.toggle("on", t.dataset.view === v);
+  if (PARAMS.length) buildPanel();
+}
+window.addEventListener("hashchange", () => setView(location.hash === "#pointcloud" ? "pointcloud" : "lines"));
+setView(view);
+
 // ---------------- the floor: metres to pixels ----------------
 let S = 100, DPR = 1;                 // pixels per metre (CSS px)
 function resize() {
@@ -276,12 +292,13 @@ const MM = 0.9;                       // how many CSS px one millimetre of hypha
 function draw() {
   requestAnimationFrame(draw);
   if (!LAYOUT) return;
+  const f = frame, pc = view === "pointcloud" && window.PointCloud;
+  if (pc) PointCloud.render(ctx, f, S, DPR, LAYOUT, performance.now());   // v2 draws the floor and the dots itself
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = "#0b0b0b"; ctx.fillRect(0, 0, LAYOUT.width * S, LAYOUT.depth * S);
-  const f = frame;
+  if (!pc) { ctx.fillStyle = "#0b0b0b"; ctx.fillRect(0, 0, LAYOUT.width * S, LAYOUT.depth * S); }
 
-  // the food, as grey
-  if (f && f.food) {
+  // the food, as grey (lines view only)
+  if (!pc && f && f.food) {
     if (foodCanvas.width !== f.fc || foodCanvas.height !== f.fr) { foodCanvas.width = f.fc; foodCanvas.height = f.fr; }
     const img = fctx.createImageData(f.fc, f.fr), d = img.data;
     for (let k = 0; k < f.food.length; k++) { const v = f.food[k]; d[k * 4] = d[k * 4 + 1] = d[k * 4 + 2] = 255; d[k * 4 + 3] = v * 0.22; }
@@ -300,7 +317,7 @@ function draw() {
   ctx.fillText("interaction zone", 8, 16); ctx.fillText("main canvas", (z.x + z.w) * S + 8, 16);
 
   // hyphae: grouped by thickness and signal so we only stroke a few paths
-  if (f) {
+  if (f && !pc) {
     const seg = f.seg, buckets = new Map();
     for (let i = 0; i < f.ns; i++) {
       const o = i * 6, w = Math.max(0.5, Math.round(seg[o + 4] * MM * 2) / 2), s = Math.min(4, Math.round(seg[o + 5] * 4));
@@ -321,6 +338,8 @@ function draw() {
       const c = LINE.map((v, k) => Math.round(v + (SIG[k] - v) * b));
       ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
     }
+  }
+  if (f) {
     // simulated visitors
     ctx.fillStyle = "#777";
     for (let i = 0; i < f.nw; i++) { ctx.beginPath(); ctx.arc(f.walk[i * 2] * S, f.walk[i * 2 + 1] * S, 4, 0, 7); ctx.fill(); }

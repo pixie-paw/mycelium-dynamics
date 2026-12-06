@@ -35,6 +35,15 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 - **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
 - Your settings are saved in the browser, so they survive a reload.
 
+## Two views
+
+The tabs at the top switch between two ways of drawing the same mycelium. The growth, the presets and all the physics settings are shared, only the drawing changes.
+
+- **v1 Lines** (http://localhost:8765/#lines) is the first version: plain lines, thicker where the hyphae carry more.
+- **v2 Point cloud** (http://localhost:8765/#pointcloud) draws every hypha as a trail of fine dots, like a LiDAR scan. Busy cords get more dots, and a scan line sweeps across the floor and lights up the dots it passes. It has its own "Point cloud look" settings at the top of the panel (dot density, scan noise, dot size, scan speed, fade). Those stay in the browser and don't touch the model.
+
+Each view has its own address, so you can bookmark both. The point cloud is heavier to draw, so on a full floor it can drop below 60 fps. Fewer dots per cm helps.
+
 ## Presets
 
 At the top of the settings panel there are four presets: Guerrilla runners, Phalanx mat, Foraging network and Spiking nerves. Clicking one sets every slider for that look and starts the mycelium again. If you then move a slider, the preset says "(changed)", and clicking it again takes you back. "No preset" turns them off and goes back to the default settings. Picking a preset keeps your growth speed.
@@ -84,7 +93,7 @@ and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32
 - `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
 - `sim/mycelium.py` is the model.
 - `app.py` runs the model at 30 steps a second and streams it to the page.
-- `web/` is the page, and `web/presets.json` holds the presets.
+- `web/` is the page, and `web/presets.json` holds the presets. `web/pointcloud.js` is the v2 point cloud drawing.
 
 ## Limits
 
