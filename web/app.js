@@ -3,7 +3,7 @@
 
 const cv = document.getElementById("floor"), ctx = cv.getContext("2d");
 const statusEl = document.getElementById("status"), panel = document.getElementById("panel");
-const KEY = "mycelium-dynamics-params";
+let KEY = "mycelium-dynamics-params";        // v3 keeps its own settings under "-v3" (see connect)
 const GROUP_NOTES = {
   Growth: "How a single tip moves. Only the tips grow, the rest of a hypha stays where it was laid down.",
   Branching: "How often and how far apart the mycelium splits.",
@@ -16,10 +16,11 @@ const GROUP_NOTES = {
   Stones: "Touching a stone lid (ESP32) on the main canvas.",
   Start: "Only used when you press Reset.",
   View: "Only changes the drawing.",
+  Organism: "v3 only: every start point grows as one organism with an edge, and the floor never gets fuller than Max coverage.",
 };
 const OPEN = new Set([]);
 // the 7 settings to reach for first, in the order you'd usually try them, with what each one does to the picture
-const KEY_SETTINGS = [
+const KEY_SETTINGS_V1 = [
   ["branch_len", "The size of the branches: short makes it bushy, long makes long runners."],
   ["branch_angle", "How wide the mycelium fans out at every split."],
   ["wiggle", "Straight lines or curly, searching ones."],
@@ -28,7 +29,17 @@ const KEY_SETTINGS = [
   ["signal_reach", "How far a footstep or a touch travels through the network."],
   ["resp_growth", "How strongly the mycelium reacts where the signal arrives."],
 ];
-const KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
+// in v3 the shape of the organisms matters most
+const KEY_SETTINGS_V3 = [
+  ["coverage_limit", "The most of the floor it may ever cover."],
+  ["lobes", "How many petals the edge of each organism has. 0 is a round disc."],
+  ["lobe_depth", "How deep the dips between the petals are."],
+  ["front_speed", "How fast the organisms get bigger."],
+  ["vein_memory", "Short leaves a few thick veins inside, long keeps a dense web."],
+  ["branch_len", "Short makes dense fans at the edge, long makes open, airy ones."],
+  ["resp_growth", "How strongly it reacts (and breaks out of its edge) where the signal arrives."],
+];
+let KEY_SETTINGS = KEY_SETTINGS_V1, KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
 const PRESET_KEY = "mycelium-dynamics-preset";
 const SOURCES = "https://github.com/pixie-paw/mycelium-dynamics/blob/main/PRESETS.md";
 let PRESETS = [], preset = localStorage.getItem(PRESET_KEY) || "", edited = false;
@@ -58,14 +69,21 @@ function parse(buf) {
 }
 
 // ---------------- connection ----------------
+const modelOf = v => v === "organism" ? "organism" : "natural";
+let sockModel = null;
 function connect() {
-  sock = new WebSocket(`ws://${location.host}/ws`);
+  sockModel = modelOf(view);
+  KEY = "mycelium-dynamics-params" + (sockModel === "organism" ? "-v3" : "");
+  KEY_SETTINGS = sockModel === "organism" ? KEY_SETTINGS_V3 : KEY_SETTINGS_V1;
+  KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
+  frame = null;
+  const me = sock = new WebSocket(`ws://${location.host}/ws?model=${sockModel}`);
   sock.binaryType = "arraybuffer";
   sock.onmessage = e => {
     if (typeof e.data !== "string") { frame = parse(e.data); return; }
     const m = JSON.parse(e.data);
     if (m.type === "setup") {
-      PARAMS = m.params; LAYOUT = m.layout;
+      PARAMS = m.params; LAYOUT = m.layout; values = {};
       const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
       for (const p of PARAMS) values[p.id] = p.id in saved ? saved[p.id] : p.value;
       buildPanel(); resize();
@@ -79,7 +97,8 @@ function connect() {
       statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${end}`;
     }
   };
-  sock.onclose = () => { statusEl.textContent = "disconnected, retrying…"; setTimeout(connect, 1000); };
+  // retry only if this is still the socket we want (switching to or from v3 closes it on purpose)
+  me.onclose = () => { if (sock !== me) return; statusEl.textContent = "disconnected, retrying…"; setTimeout(connect, 1000); };
 }
 const send = m => sock && sock.readyState === 1 && sock.send(JSON.stringify(m));
 
@@ -110,7 +129,7 @@ function buildPanel() {
     const p = PARAMS.find(q => q.id === id);
     if (p) key.appendChild(row(p, why));
   }
-  panel.prepend(presetBox());
+  if (modelOf(view) === "natural") panel.prepend(presetBox());   // the 4 presets are for the natural model
   if (view === "pointcloud" && window.PointCloud) panel.prepend(PointCloud.panel(row));
   panel.appendChild(key);
   const groups = {};
@@ -217,16 +236,21 @@ function markPreset() {
   }
 }
 
-// ---------------- two views of the same mycelium: v1 lines, v2 point cloud ----------------
-// The view is in the address (#lines or #pointcloud), so each one can be bookmarked and reloads where you were.
-let view = location.hash === "#pointcloud" ? "pointcloud" : "lines";
+// ---------------- three views: v1 lines and v2 point cloud of the natural model, v3 organisms ----------------
+// The view is in the address (#lines, #pointcloud or #organism), so each one can be bookmarked and reloads where you were.
+const VIEWS = ["lines", "pointcloud", "organism"];
+const viewFromHash = () => VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "lines";
+let view = viewFromHash();
 function setView(v) {
   view = v;
+  if (sock && sockModel !== modelOf(v)) {             // v3 runs a different model: start a new connection
+    const old = sock; sock = null; old.close(); steps = []; connect();
+  }
   if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
   for (const t of document.querySelectorAll(".views a")) t.classList.toggle("on", t.dataset.view === v);
   if (PARAMS.length) buildPanel();
 }
-window.addEventListener("hashchange", () => setView(location.hash === "#pointcloud" ? "pointcloud" : "lines"));
+window.addEventListener("hashchange", () => setView(viewFromHash()));
 setView(view);
 
 // ---------------- the floor: metres to pixels ----------------
