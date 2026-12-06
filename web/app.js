@@ -276,6 +276,11 @@ function stoneAt([x, y]) {
 }
 
 // ---------------- footsteps from the mouse ----------------
+// the "Footsteps" switch in the top bar: off means the mouse makes no footsteps at all (remembered in the browser)
+const STEPS_KEY = "mycelium-dynamics-steps-on", stepsBox = document.getElementById("steps-on");
+let stepsOn = localStorage.getItem(STEPS_KEY) !== "off";
+stepsBox.checked = stepsOn;
+stepsBox.onchange = () => { stepsOn = stepsBox.checked; localStorage.setItem(STEPS_KEY, stepsOn ? "on" : "off"); };
 const STRIDE = 0.35;                  // metres of mouse travel per footstep
 let last = null, walked = 0, side = 1;
 function step(x, y, hx, hy) {
@@ -288,8 +293,8 @@ function step(x, y, hx, hy) {
 cv.addEventListener("mousemove", e => {
   if (!LAYOUT) return;
   const p = toWorld(e);
-  cv.style.cursor = stoneAt(p) ? "pointer" : "crosshair";
-  if (!inZone(p) || e.shiftKey) { last = null; return; }
+  cv.style.cursor = stoneAt(p) ? "pointer" : inZone(p) && !stepsOn ? "default" : "crosshair";
+  if (!stepsOn || !inZone(p) || e.shiftKey) { last = null; return; }
   if (last) {
     const dx = p[0] - last[0], dy = p[1] - last[1], d = Math.hypot(dx, dy);
     walked += d;
@@ -305,7 +310,7 @@ cv.addEventListener("click", e => {
     const on = !touched.has(s.id);
     on ? touched.add(s.id) : touched.delete(s.id);
     send({ type: "touch", id: s.id, on });
-  } else if (inZone(p)) {
+  } else if (stepsOn && inZone(p)) {
     send({ type: "step", x: p[0], y: p[1] });
     steps.push({ x: p[0], y: p[1], t: performance.now() });
   }

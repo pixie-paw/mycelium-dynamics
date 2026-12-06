@@ -85,3 +85,7 @@ header { flex-wrap: wrap; row-gap: 8px; }
 .ro.good b { color: #a8d090; }
 .ro.low, .ro.high { border-color: #6b5530; }
 .ro.low b, .ro.high b { color: #e0b070; }
+
+.steps-toggle { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #5a3a22; border-radius: 6px; background: #241c15; color: #f0b080; font-weight: 600; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+.steps-toggle input { accent-color: #d98a4a; margin: 0; }
+.steps-toggle:has(input:not(:checked)) { color: #888; border-color: #3a3a3a; background: #1e1e1e; }

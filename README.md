@@ -28,7 +28,7 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 
 ## Using the page
 
-- Move the mouse over the **interaction zone** (the left part) to walk. Every 35 cm of mouse movement is a footstep, landing a bit left and right of your path like real feet. A click there is a single footstep. Hold Shift to move without stepping.
+- Move the mouse over the **interaction zone** (the left part) to walk. The **Footsteps** switch in the top bar turns this on and off. Every 35 cm of mouse movement is a footstep, landing a bit left and right of your path like real feet. A click there is a single footstep. Hold Shift to move without stepping.
 - Click a **stone** on the main canvas to put your hand on it, click again to take it off. A touched stone turns orange.
 - **Growth speed** in the top bar makes everything grow and react faster or slower at once, without changing how it grows. It's the same as "Time speed" in the Growth group, and double-clicking it puts it back to 1×.
 - **Reset** starts the mycelium again. Settings marked "on reset" only do something after you press it.
