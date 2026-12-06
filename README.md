@@ -29,7 +29,7 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 ## Using the page
 
 - Move the mouse over the **interaction zone** (the left part) to walk. The **Footsteps** switch in the top bar turns this on and off. Every 35 cm of mouse movement is a footstep, landing a bit left and right of your path like real feet. A click there is a single footstep. Hold Shift to move without stepping.
-- Click a **stone** on the main canvas to put your hand on it, click again to take it off. A touched stone turns orange.
+- The **stones** are switched on in the **Stone interaction** box at the top of the panel (see below). An active stone only gets a lighter outline, nothing is drawn around it.
 - **Growth speed** in the top bar makes everything grow and react faster or slower at once, without changing how it grows. It's the same as "Time speed" in the Growth group, and double-clicking it puts it back to 1×.
 - **Reset** starts the mycelium again. Settings marked "on reset" only do something after you press it.
 - **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
@@ -44,7 +44,7 @@ The third tab, **v3 Organisms** (http://localhost:8765/#organism), runs a differ
 - **Fans.** Tips only split in the outer part of an organism ("Fan zone", "Fan density"), so the inside stays a few clean veins and the edge gets dense fans. Tips that reach the edge can run along it for a few cm ("Edge band"), which draws the rounded rim of the lobes.
 - **Veins.** Fused hyphae only stay alive for "Vein memory" seconds unless they lead to a growing tip. So behind the edge only a few thick veins stay.
 - **Max coverage** (default 68%). Near the limit the edges slow down and side branches stop. Over it, the edges pull back and die-back gets stronger. It settles just under the limit and keeps slowly "Breathing".
-- **Reacting.** A tip that a signal reaches may cross the edge, so steps and touched stones make hyphae break out of the outline.
+- **Reacting.** A tip that a signal reaches may cross the edge, so steps and stone pulses make hyphae break out of the outline. Around an active stone the stone interaction decides the direction, not the organism.
 
 v3 keeps its own settings (separate from v1 and v2), and the 4 presets only show in v1 and v2. Switching between v3 and the other tabs starts a fresh mycelium, because it's a different model. With the territories and the max size, it settles around 30 to 45% coverage on its own, well under the 68% limit. "Avoid own hyphae" is 0 in v3, because on the 5 cm grid it pushes tips along the x and y axes and draws straight crosses through the organisms.
 
@@ -83,12 +83,28 @@ The mycelium is a graph of points (nodes) along the hyphae, one every 1.5 cm. Ev
 - **Thickness.** Every hypha counts how many growing tips it feeds. Hyphae that feed many tips get thicker, like the cords you see in real mycelium. Hyphae that don't lead anywhere anymore thin out and disappear ("Die-back").
 - **Food.** The floor is a grid of 5 cm cells with food in them. Food spreads slowly and comes back slowly after it's eaten.
 
+## Stone interaction templates
+
+The **Stone interaction** box at the top of the panel says which of the 4 stones (k1 to k4) are active. Pick how many (Off, 1, 2, 3 or 4), then pick which ones: clicking another stone swaps it in for the stone you picked longest ago, so the count stays the same. Your choice is saved in the browser. For now there's no hand on a real lid, the stones are just switched on here.
+
+What an active stone does is set by **templates** in `sim/interactions.py`. Each template has its own on/off switch, and several can be on at once, so they mix.
+
+1. **Reach for each other** (on by default). New hyphae sprout from the rim of every active stone, a burst when it turns on ("Tips when a stone turns on") and then a few more every second ("New tips per second"). Inside the "Area of influence" around each active stone, the local growth lines up:
+   - 1 stone: it grows out all around the stone, in every direction.
+   - 2 stones: the growth near each stone points toward the other one, so the two reach for each other.
+   - 3 or 4 stones: the growth near each stone points toward the others (the sum of the directions to them), so you get 3 or 4 bundles aiming into the middle.
+
+   "Alignment strength" is how hard the tips turn (it fades out toward the edge of the area), and "Spread" is how wide each bundle fans out. Outside the areas the mycelium grows as usual.
+2. **Pulse and feed** (off by default). The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse every "Time between pulses" (settings in the Stones group).
+
+A new template is a small class with a `step()` and its own `PARAMS`, added to `TEMPLATES` in `sim/interactions.py`. Its settings show up in the box automatically.
+
 ## How the excitation works
 
 Two things can excite the mycelium, the same two the installation has:
 
 - **A footstep in the interaction zone** (the only place we track people). It can release food under the foot and damage the hyphae right under it ("Pressure damage", off by default).
-- **A hand on a stone** (the ESP32 in the lid). While it's touched, the stone feeds the floor around it and sends a pulse every "Time between pulses".
+- **An active stone** (later: a hand on the ESP32 in the lid). What it does depends on the stone interaction templates above. With "Pulse and feed" on, it feeds the floor around it and sends a pulse every "Time between pulses".
 
 Both send a **signal into the hyphae**. Real mycelium sends electrical spikes through its hyphae, so this is the natural way for a touch in one place to change something somewhere else. The signal travels along the hyphae, not through the air, at "Signal speed", and gets weaker the further it goes ("Signal reach"). You can see it as an orange tint running along the lines.
 
@@ -102,18 +118,20 @@ A footstep only does something where there are hyphae under it. That's why the m
 
 ## Hooking up the real stones later
 
-The page talks to the model over a websocket at `ws://localhost:8765/ws`. A stone touch is just this message:
+The page talks to the model over a websocket at `ws://localhost:8765/ws`. One stone turning on or off is just this message:
 
 ```json
 {"type": "touch", "id": "k1", "on": true}
 ```
+
+and `{"type": "stones", "ids": ["k1", "k3"]}` sets all the active stones at once (that's what the page sends).
 
 and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32s (or the tracking) can send the same messages instead of the mouse.
 
 ## Files
 
 - `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
-- `sim/mycelium.py` is the model.
+- `sim/mycelium.py` is the model, `sim/organism.py` the v3 model and `sim/interactions.py` the stone interaction templates.
 - `app.py` runs the model at 30 steps a second and streams it to the page.
 - `web/` is the page, and `web/presets.json` holds the presets. `web/pointcloud.js` is the v2 point cloud drawing, and `web/readouts.js` works out the two readouts.
 
