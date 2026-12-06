@@ -34,6 +34,12 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 - **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
 - Your settings are saved in the browser, so they survive a reload.
 
+## Presets
+
+At the top of the settings panel there are four presets: Guerrilla runners, Phalanx mat, Foraging network and Spiking nerves. Clicking one sets every slider for that look and starts the mycelium again. If you then move a slider, the preset says "(changed)", and clicking it again takes you back.
+
+The presets live in `web/presets.json`, our small preset database. [PRESETS.md](PRESETS.md) explains each one and links the research behind it.
+
 ## How the natural model works
 
 The mycelium is a graph of points (nodes) along the hyphae, one every 1.5 cm. Every node remembers the node it grew from.
@@ -77,7 +83,7 @@ and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32
 - `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
 - `sim/mycelium.py` is the model.
 - `app.py` runs the model at 30 steps a second and streams it to the page.
-- `web/` is the page.
+- `web/` is the page, and `web/presets.json` holds the presets.
 
 ## Limits
 

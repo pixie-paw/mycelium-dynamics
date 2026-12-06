@@ -1,0 +1,54 @@
+{
+  "about": "Preset looks. Every preset starts from the default settings and only lists what it changes. The research behind each one is in PRESETS.md.",
+  "presets": [
+    {
+      "id": "guerrilla",
+      "name": "Guerrilla runners",
+      "short": "Few, long, fast hyphae that race across the floor and thicken into cords.",
+      "values": {
+        "tip_speed": 9, "wiggle": 12, "chemotropism": 0.6, "self_avoid": 0.3,
+        "branch_len": 60, "branch_var": 0.4, "branch_angle": 25, "lateral_rate": 0.03, "max_tips": 250,
+        "base_width": 1.0, "flow_width": 2.0, "dieback": 0.6,
+        "patchiness": 0.8, "cost": 1.0, "support": 1.0,
+        "start_tips": 4
+      }
+    },
+    {
+      "id": "phalanx",
+      "name": "Phalanx mat",
+      "short": "A slow, dense, curly front that fills the floor like felt.",
+      "values": {
+        "tip_speed": 2.5, "wiggle": 45, "chemotropism": 0.3, "self_avoid": 2.0,
+        "branch_len": 5, "branch_var": 0.3, "branch_angle": 70, "lateral_rate": 0.8, "max_tips": 900,
+        "base_width": 0.6, "flow_width": 0.3, "dieback": 0.05,
+        "patchiness": 0.2, "fuse_dist": 1.0,
+        "start_tips": 10
+      }
+    },
+    {
+      "id": "cords",
+      "name": "Foraging network",
+      "short": "Hunts for food patches, links them with thick cords and lets everything else die back.",
+      "values": {
+        "tip_speed": 5, "wiggle": 25, "chemotropism": 2.5, "self_avoid": 0.8,
+        "branch_len": 25, "branch_angle": 45, "lateral_rate": 0.3,
+        "base_width": 0.8, "flow_width": 3.0, "dieback": 1.0,
+        "food_level": 0.6, "patchiness": 1.0, "regrow": 0.0, "uptake": 2.0,
+        "fuse": true, "fuse_dist": 3.0,
+        "stone_food": 2.5, "stone_reach": 1.0
+      }
+    },
+    {
+      "id": "spiking",
+      "name": "Spiking nerves",
+      "short": "Slow and calm on its own, but every step or touch sends a strong signal far through it.",
+      "values": {
+        "tip_speed": 1.5, "wiggle": 80, "self_avoid": 1.2,
+        "branch_len": 12, "branch_angle": 55,
+        "signal_speed": 3.0, "signal_reach": 4.0,
+        "resp_growth": 3.0, "resp_branch": 4.0, "resp_turn": 0.8, "resp_time": 4.0,
+        "step_signal": 2.0, "stone_signal": 2.0, "stone_pulse": 0.8
+      }
+    }
+  ]
+}
