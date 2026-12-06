@@ -35,7 +35,9 @@ Templates
 
 "Footsteps grow toward the stone" (seek_*)
     A footstep in the interaction zone sprouts a few hyphae at the foot that grow toward a stone: a touched
-    stone if there is one (the closest), otherwise the stone that is blooming in the idle cycle.
+    stone if there is one (the closest), otherwise the stone that is blooming in the idle cycle. A step close
+    to the last one (in distance and time) is the same person: the hyphae of their last step then grow into
+    the new step and fuse with it, so one person leaves one connected trail instead of loose bundles.
 
 "Pulse and feed" (pulse_on)
     The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse
@@ -438,7 +440,15 @@ class Seek:
              hint="How much faster the footstep hyphae grow than the rest, so people see them leave their feet."),
         dict(id="seek_pull", group=G, label="Pull toward the stone", min=0, max=8, step=0.1, value=2.5,
              hint="How hard they turn toward the stone. Low lets them wander on the way, high makes straight lines."),
+        dict(id="seek_join", group=G, label="Same person within", min=0, max=1.5, step=0.05, value=0.8, unit="m",
+             hint="A step this close to the last step (and within 'Steps of one walk') counts as the same person. Then the hyphae of the last step grow into the new step and merge with its hyphae, so one person leaves one connected trail. 0 turns this off."),
+        dict(id="seek_gap", group=G, label="Steps of one walk", min=0.3, max=5, step=0.1, value=2, unit="s",
+             hint="How much time can pass between two steps of the same person."),
     ]
+
+    def __init__(self):
+        self.people = []                                 # the last step of every person walking now
+        self.next_pid = 0
 
     def target(self, model, active, x, y):
         st = [s for s in model.L["stones"] if s["id"] in active]
@@ -454,34 +464,68 @@ class Seek:
         s = self.target(model, active, x, y)
         if s is None:
             return
-        aim = math.atan2(s["y"] - y, s["x"] - x)
         node = model._add_node(x, y, -1, -1)
         if node < 0:
             return
-        for _ in range(int(_p(model, "seek_tips", 5))):
+        # is this the next step of someone who's already walking?
+        join, gap = _p(model, "seek_join", 0.8), _p(model, "seek_gap", 2)
+        self.people = [p for p in self.people if model.t - p["t"] <= gap]
+        near = [p for p in self.people if math.hypot(p["x"] - x, p["y"] - y) <= join]
+        if near:
+            person = min(near, key=lambda p: math.hypot(p["x"] - x, p["y"] - y))
+            pid = person["pid"]
+            # the hyphae of their last step now grow into this step and merge with it
+            for tp in model.tips:
+                if tp.goal is not None and tp.goal[-1] == pid:
+                    tp.goal = ("foot", x, y, node, pid)
+            person.update(x=x, y=y, t=model.t, node=node)
+        else:
+            self.next_pid += 1
+            pid = self.next_pid
+            self.people.append(dict(pid=pid, x=x, y=y, t=model.t, node=node))
+        aim = math.atan2(s["y"] - y, s["x"] - x)
+        for _ in range(int(_p(model, "seek_tips", 4))):
             before = len(model.tips)
             model._add_tip(x, y, aim + model.rng.uniform(-0.9, 0.9), node)
             if len(model.tips) > before:
-                model.tips[-1].goal = s["id"]
+                model.tips[-1].goal = ("stone", s["id"], pid)
 
     def step(self, model, active, dt):
         stones = {s["id"]: s for s in model.L["stones"]}
         r = model.L["stone_r"]
         pull, fast = _p(model, "seek_pull", 2.5), float(_p(model, "seek_speed", 6))
         for tp in model.tips:
-            if tp.goal is None:
+            g = tp.goal
+            if g is None:
                 continue
-            s = stones[tp.goal]
-            d = math.hypot(s["x"] - tp.x, s["y"] - tp.y)
-            if d < r + 0.06:
-                tp.goal = None                            # arrived: from here on it's a normal hypha
-                continue
-            want = math.atan2(s["y"] - tp.y, s["x"] - tp.x)
-            tp.h += math.sin(want - tp.h) * pull * dt
-            tp.fast = max(tp.fast, fast)
+            if g[0] == "foot":
+                gx, gy = g[1], g[2]
+                if math.hypot(gx - tp.x, gy - tp.y) < 0.05:
+                    # reached the new step: join its hyphae there and stop
+                    a, b = tp.node, g[3]
+                    ok = 0 <= b < model.n and a != b and model.alive[b] and \
+                        math.hypot(model.nx[b] - gx, model.ny[b] - gy) < 0.02     # (v3 may have renumbered it)
+                    if ok:
+                        model.adj[a].append(b); model.adj[b].append(a)
+                        model.links.append((a, b))
+                        model.fused[a] = model.fused[b] = 1.0
+                    tp.energy = -1
+                    continue
+                turn, boost = pull * 2, 2.0               # merging should look decided, and keep up with a walk
+            else:
+                st = stones[g[1]]
+                gx, gy = st["x"], st["y"]
+                if math.hypot(gx - tp.x, gy - tp.y) < r + 0.06:
+                    tp.goal = None                        # arrived: from here on it's a normal hypha
+                    continue
+                turn, boost = pull, 1.0
+            want = math.atan2(gy - tp.y, gx - tp.x)
+            tp.h += math.sin(want - tp.h) * turn * dt
+            tp.fast = max(tp.fast, fast * boost)
             tp.energy = max(tp.energy, 1.0)
             if tp.to_branch < 0.15:
                 tp.to_branch = 0.15 + 0.25 * model.rng.random()   # few, long splits: a few strands, not a sheet
+        model.tips = [tp for tp in model.tips if tp.energy > 0]
         return []
 
 
