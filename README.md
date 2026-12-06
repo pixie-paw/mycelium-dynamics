@@ -87,6 +87,8 @@ The mycelium is a graph of points (nodes) along the hyphae, one every 1.5 cm. Ev
 
 The **Stone interaction** box at the top of the panel says which of the 4 stones (k1 to k4) are active. Pick how many (Off, 1, 2, 3 or 4), then pick which ones: clicking another stone swaps it in for the stone you picked longest ago, so the count stays the same. Your choice is saved in the browser. For now there's no hand on a real lid, the stones are just switched on here.
 
+The **Touch 1 s / 3 s / 10 s** buttons play a visitor: they put a hand on the picked stones for that long, then let go. At the fair some people touch a stone for a second and some for ten, and both have to see something happen. With all stones Off, the k buttons only choose which stones a Touch uses. The small **Defaults** button in the box puts only the stone settings back.
+
 What an active stone does is set by **templates** in `sim/interactions.py`. Each template has its own on/off switch, and several can be on at once, so they mix.
 
 1. **Reach for each other** (on by default). New hyphae sprout from the rim of every active stone, a burst when it turns on ("Tips when a stone turns on") and then a few more every second ("New tips per second"). Inside the "Area of influence" around each active stone, the local growth lines up:
@@ -101,7 +103,8 @@ What an active stone does is set by **templates** in `sim/interactions.py`. Each
    - 3 or 4 stones: with "Zone shape" set to "Area between the stones", the whole area between them (their outline, made wider by "Zone width"). With "Lines between every pair", only bands along the lines from each stone to each other one.
 
    Tick "Show the zone" to see it as a faint thin outline. It's only a guide, and off by default.
-3. **Pulse and feed** (off by default). The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse every "Time between pulses" (settings in the Stones group).
+3. **Touch flash** (on by default). Made so a 1 second touch is already visible: the moment a stone turns on, the tips within "Flash reach" of it grow "Flash speed" times faster (12× by default), fading back to normal over "Flash time", and one signal runs through the hyphae from the stone (the orange tint). A longer touch keeps "Reach for each other" and the bond zone going, so a 10 second touch grows a real bond between the stones.
+4. **Pulse and feed** (off by default). The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse every "Time between pulses" (settings in the Stones group).
 
 A new template is a small class with a `step()` and its own `PARAMS`, added to `TEMPLATES` in `sim/interactions.py`. Its settings show up in the box automatically.
 
