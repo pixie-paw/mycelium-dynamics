@@ -29,6 +29,10 @@ const KEY_SETTINGS = [
   ["resp_growth", "How strongly the mycelium reacts where the signal arrives."],
 ];
 const KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
+const PRESET_KEY = "mycelium-dynamics-preset";
+const SOURCES = "https://github.com/pixie-paw/mycelium-dynamics/blob/main/PRESETS.md";
+let PRESETS = [], preset = localStorage.getItem(PRESET_KEY) || "", edited = false;
+fetch("/web/presets.json").then(r => r.json()).then(d => { PRESETS = d.presets; if (PARAMS.length) buildPanel(); });
 const sync = {};                      // id -> functions that update every copy of that control
 
 let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
@@ -85,6 +89,7 @@ function fmt(p, v) {
 }
 function setValue(p, v) {
   values[p.id] = v;
+  if (preset && !edited) { edited = true; markPreset(); }
   for (const f of sync[p.id] || []) f(v);
   localStorage.setItem(KEY, JSON.stringify(values));
   send({ type: "param", id: p.id, value: v });
@@ -102,6 +107,7 @@ function buildPanel() {
     const p = PARAMS.find(q => q.id === id);
     if (p) key.appendChild(row(p, why));
   }
+  panel.prepend(presetBox());
   panel.appendChild(key);
   const groups = {};
   for (const p of PARAMS) (groups[p.group] = groups[p.group] || []).push(p);
@@ -141,11 +147,44 @@ document.getElementById("pause").onclick = e => {
   send({ type: "pause", on: paused });
 };
 document.getElementById("defaults").onclick = () => {
+  preset = ""; edited = false; localStorage.removeItem(PRESET_KEY);
   for (const p of PARAMS) values[p.id] = p.value;
   localStorage.setItem(KEY, JSON.stringify(values));
   send({ type: "params", values }); send({ type: "reset" });
   pendingReset.clear(); buildPanel();
 };
+
+// ---------------- presets: whole sets of settings for one kind of look (web/presets.json) ----------------
+function applyPreset(pr) {
+  for (const p of PARAMS) values[p.id] = p.value;          // every preset starts from the defaults
+  Object.assign(values, pr.values);
+  preset = pr.id; edited = false;
+  localStorage.setItem(KEY, JSON.stringify(values)); localStorage.setItem(PRESET_KEY, preset);
+  send({ type: "params", values }); send({ type: "reset" });
+  steps = []; pendingReset.clear(); buildPanel();
+}
+function presetBox() {
+  const box = document.createElement("section"); box.className = "presets";
+  box.innerHTML = `<h2>Presets</h2><div class="group-note">Four very different kinds of mycelium. Picking one sets all the sliders and starts again.
+    <a href="${SOURCES}" target="_blank" rel="noopener">Where they come from</a></div><div class="cards"></div>`;
+  const cards = box.querySelector(".cards");
+  for (const pr of PRESETS) {
+    const b = document.createElement("button"); b.className = "card"; b.dataset.id = pr.id;
+    b.innerHTML = `<b>${pr.name}</b><span>${pr.short}</span>`;
+    b.onclick = () => applyPreset(pr);
+    cards.appendChild(b);
+  }
+  setTimeout(markPreset);
+  return box;
+}
+function markPreset() {
+  for (const c of panel.querySelectorAll(".card")) {
+    const on = c.dataset.id === preset;
+    c.classList.toggle("on", on);
+    c.classList.toggle("edited", on && edited);
+    c.title = on && edited ? "You changed some sliders since picking this preset. Click to go back to it." : "";
+  }
+}
 
 // ---------------- the floor: metres to pixels ----------------
 let S = 100, DPR = 1;                 // pixels per metre (CSS px)
