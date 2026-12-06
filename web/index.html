@@ -10,6 +10,10 @@
   <main>
     <header>
       <h1>Mycelium dynamics</h1>
+      <nav class="views" title="Two ways of drawing the same mycelium. The growth settings are shared.">
+        <a href="#lines" data-view="lines">v1 Lines</a>
+        <a href="#pointcloud" data-view="pointcloud">v2 Point cloud</a>
+      </nav>
       <div class="buttons">
         <button id="reset" title="Start the mycelium again (also applies the settings marked 'on reset')">Reset</button>
         <button id="pause">Pause</button>
@@ -27,6 +31,7 @@
     </p>
   </main>
   <aside id="panel"></aside>
+  <script src="/web/pointcloud.js"></script>
   <script src="/web/app.js"></script>
 </body>
 </html>
