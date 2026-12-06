@@ -1,0 +1,84 @@
+# Mycelium dynamics
+
+This is the bare skeleton of how our mycelium moves. It has no design on top yet: just plain lines on a dark floor, so we can understand and tune the physics first. Everything else (the look, the light, the TouchDesigner version) gets built on top of this later.
+
+There are two halves:
+
+1. **The natural model.** How mycelium grows when nobody touches it.
+2. **The excitation.** What happens when someone steps in the interaction zone or touches a stone on the main canvas.
+
+The model runs in Python, and a small web page shows it and gives you a slider for every setting. Moving a slider changes the animation straight away.
+
+## Running it
+
+You need Python 3.9 or newer. The first time:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+Then every time:
+
+```bash
+.venv/bin/python app.py
+```
+
+and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
+
+## Using the page
+
+- Move the mouse over the **interaction zone** (the left part) to walk. Every 35 cm of mouse movement is a footstep, landing a bit left and right of your path like real feet. A click there is a single footstep. Hold Shift to move without stepping.
+- Click a **stone** on the main canvas to put your hand on it, click again to take it off. A touched stone turns orange.
+- **Reset** starts the mycelium again. Settings marked "on reset" only do something after you press it.
+- **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
+- Your settings are saved in the browser, so they survive a reload.
+
+## How the natural model works
+
+The mycelium is a graph of points (nodes) along the hyphae, one every 1.5 cm. Every node remembers the node it grew from.
+
+- **Tip growth.** Only the tips move. Each tip eats food from the floor, gets a bit of food from the network behind it and spends energy for every centimetre it grows. A well-fed tip grows at "Tip speed". A tip that runs out of energy stops.
+- **Steering.** Every step a tip turns a little at random ("Wiggle"), toward more food ("Pull toward food", chemotropism) and away from places that are already full of hyphae ("Avoid own hyphae").
+- **Branching.** Every tip picks how far it will grow before it splits in two. That length comes from "Average branch length" with some "Branch length variation", so this is the slider for how big the branches get. Older hyphae also sprout side branches ("Side branches").
+- **Fusing.** When a tip runs into another hypha it joins it and stops (anastomosis). This is what turns the tree into a network.
+- **Thickness.** Every hypha counts how many growing tips it feeds. Hyphae that feed many tips get thicker, like the cords you see in real mycelium. Hyphae that don't lead anywhere anymore thin out and disappear ("Die-back").
+- **Food.** The floor is a grid of 5 cm cells with food in them. Food spreads slowly and comes back slowly after it's eaten.
+
+## How the excitation works
+
+Two things can excite the mycelium, the same two the installation has:
+
+- **A footstep in the interaction zone** (the only place we track people). It can release food under the foot and damage the hyphae right under it ("Pressure damage", off by default).
+- **A hand on a stone** (the ESP32 in the lid). While it's touched, the stone feeds the floor around it and sends a pulse every "Time between pulses".
+
+Both send a **signal into the hyphae**. Real mycelium sends electrical spikes through its hyphae, so this is the natural way for a touch in one place to change something somewhere else. The signal travels along the hyphae, not through the air, at "Signal speed", and gets weaker the further it goes ("Signal reach"). You can see it as an orange tint running along the lines.
+
+When the signal gets to a tip, that tip reacts for "Response time":
+
+- it grows faster, slower or stops ("Growth change"),
+- it branches more ("Branching change"),
+- it turns toward the source, or away from it if you go negative ("Turn toward the source").
+
+A footstep only does something where there are hyphae under it. That's why the mycelium starts both at the stones and in the interaction zone by default.
+
+## Hooking up the real stones later
+
+The page talks to the model over a websocket at `ws://localhost:8765/ws`. A stone touch is just this message:
+
+```json
+{"type": "touch", "id": "k1", "on": true}
+```
+
+and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32s (or the tracking) can send the same messages instead of the mouse.
+
+## Files
+
+- `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
+- `sim/mycelium.py` is the model.
+- `app.py` runs the model at 30 steps a second and streams it to the page.
+- `web/` is the page.
+
+## Limits
+
+It's a sketch, so it's not tuned for speed. After a couple of minutes the floor gets full (around 100k nodes) and it slows down. Press Reset when that happens. The model stops adding nodes at 150k.

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Mycelium dynamics</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Mycelium dynamics</h1>
+      <div class="buttons">
+        <button id="reset" title="Start the mycelium again (also applies the settings marked 'on reset')">Reset</button>
+        <button id="pause">Pause</button>
+        <button id="defaults" title="Put every setting back to its default">Defaults</button>
+      </div>
+      <span id="status">connecting…</span>
+    </header>
+    <div id="stage"><canvas id="floor"></canvas></div>
+    <p class="help">
+      Move the mouse over the <b>interaction zone</b> (left) to walk: every stride is a footstep. Click there for a single step.
+      Click a <b>stone</b> on the main canvas to touch it, click again to let go. Hold <b>Shift</b> while moving to walk without stepping.
+    </p>
+  </main>
+  <aside id="panel"></aside>
+  <script src="/web/app.js"></script>
+</body>
+</html>
