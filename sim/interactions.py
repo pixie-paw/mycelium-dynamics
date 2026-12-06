@@ -15,6 +15,14 @@ Templates
                 so you get 3 or 4 bundles of vectors aiming into the middle.
     Outside those areas the mycelium carries on as before.
 
+"Fast bond zone" (bond_*)
+    A zone that depends on which stones are active, where the tips grow faster, so the bond between the
+    stones shows up before the rest:
+      1 stone   a ring around the stone,
+      2 stones  a band from one stone to the other,
+      3 or 4    the whole area between them (or, with the "Lines" shape, a band along every pair).
+    "Zone width" sets how far the zone reaches past the stones, "Speed in the zone" how much faster it is.
+
 "Pulse and feed" (pulse_on)
     The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse
     through the hyphae every few seconds (see Stones in the settings). Off by default.
@@ -22,6 +30,8 @@ Templates
 To add a template: write a class with step(model, active, dt) and a list of PARAMS, and add it to TEMPLATES.
 """
 import math
+
+import numpy as np
 
 TAU = 2 * math.pi
 G = "Stone interaction"
@@ -116,6 +126,102 @@ class Reach:
         return zones
 
 
+def _hull(pts):
+    """Convex hull of a few points (monotone chain), counter-clockwise."""
+    pts = sorted(set(pts))
+    if len(pts) <= 2:
+        return pts
+    cross = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
+            hi.pop()
+        hi.append(p)
+    return lo[:-1] + hi[:-1]
+
+
+def _seg_dist(px, py, a, b):
+    """Distance from points (numpy arrays) to the segment a-b."""
+    ax, ay = a; bx, by = b
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / L2, 0, 1) if L2 > 0 else 0.0
+    return np.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+class Bond:
+    PARAMS = [
+        dict(id="bond_on", group=G, label="Fast bond zone", type="toggle", value=True,
+             hint="Template 3. Tips grow faster in a zone between the active stones, so the bond between them shows up first. With 1 stone the zone is a ring around it."),
+        dict(id="bond_speed", group=G, label="Speed in the zone", min=1, max=6, step=0.1, value=2.5, unit="×",
+             hint="How much faster tips grow inside the zone than everywhere else."),
+        dict(id="bond_width", group=G, label="Zone width", min=0.1, max=1.5, step=0.05, value=0.45, unit="m",
+             hint="How far the zone reaches past the stones (and past the line between them)."),
+        dict(id="bond_shape", group=G, label="Zone shape", type="select", value="area",
+             options=[["area", "Area between the stones"], ["lines", "Lines between every pair"]],
+             hint="With 3 or 4 stones: the whole area between them, or only bands along the lines from each stone to each other one. With 1 or 2 stones both are the same."),
+        dict(id="bond_show", group=G, label="Show the zone", type="toggle", value=False,
+             hint="Draws the zone as a faint thin outline, so you can see where it is."),
+    ]
+
+    def _pieces(self, model, active):
+        """The zone as convex pieces: each is (points, width). A point counts when it's within width of a piece."""
+        pts = [(s["x"], s["y"]) for s in model.L["stones"] if s["id"] in active]
+        w = _p(model, "bond_width", 0.45) + model.L["stone_r"]
+        if len(pts) <= 2 or _p(model, "bond_shape", "area") == "area":
+            return [(_hull(pts), w)]
+        return [([a, b], w) for i, a in enumerate(pts) for b in pts[i + 1:]]
+
+    @staticmethod
+    def _inside(px, py, hull, w):
+        if len(hull) == 1:
+            return np.hypot(px - hull[0][0], py - hull[0][1]) <= w
+        d = np.full(px.shape, np.inf)
+        for i in range(len(hull)):
+            d = np.minimum(d, _seg_dist(px, py, hull[i], hull[(i + 1) % len(hull)]))
+        inn = d <= w
+        if len(hull) >= 3:                            # inside the polygon itself (counter-clockwise)
+            poly = np.ones(px.shape, bool)
+            for i in range(len(hull)):
+                (ax, ay), (bx, by) = hull[i], hull[(i + 1) % len(hull)]
+                poly &= (bx - ax) * (py - ay) - (by - ay) * (px - ax) >= 0
+            inn |= poly
+        return inn
+
+    @staticmethod
+    def outline(hull, w, k=20):
+        """The outline of one piece, for drawing: the hull of circles of radius w around its corners."""
+        ring = [(x + w * math.cos(a), y + w * math.sin(a)) for (x, y) in hull
+                for a in np.linspace(0, TAU, k, endpoint=False)]
+        return [[round(x, 3), round(y, 3)] for (x, y) in _hull(ring)]
+
+    def step(self, model, active, dt):
+        tips = model.tips
+        for tp in tips:
+            tp.fast = 1.0
+        model.bond_zone = []
+        if not _p(model, "bond_on", True) or not active:
+            return []
+        pieces = self._pieces(model, active)
+        if _p(model, "bond_show", False):
+            model.bond_zone = [self.outline(h, w) for (h, w) in pieces]
+        if not tips:
+            return []
+        px = np.fromiter((tp.x for tp in tips), np.float64, len(tips))
+        py = np.fromiter((tp.y for tp in tips), np.float64, len(tips))
+        inn = np.zeros(len(tips), bool)
+        for (h, w) in pieces:
+            inn |= self._inside(px, py, h, w)
+        fast = float(_p(model, "bond_speed", 2.5))
+        for i in np.nonzero(inn)[0]:
+            tips[i].fast = fast
+        return []
+
+
 class Pulse:
     PARAMS = [
         dict(id="pulse_on", group=G, label="Pulse and feed", type="toggle", value=False,
@@ -131,7 +237,7 @@ class Pulse:
         return []
 
 
-TEMPLATES = [Reach, Pulse]
+TEMPLATES = [Reach, Bond, Pulse]
 PARAMS = [p for t in TEMPLATES for p in t.PARAMS]
 
 

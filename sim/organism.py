@@ -151,7 +151,7 @@ class Organism(Mycelium):
             for (zx, zy, zr) in getattr(self, "stone_zones", []):
                 inzone |= np.hypot(tx - zx, ty - zy) <= zr
             for i, tp in enumerate(tips):
-                if inzone[i]:
+                if inzone[i] or tp.fast > 1.0:     # (fast = inside the bond zone between stones)
                     continue
                 tp.h = float(th0[i])
                 if fan[i]:

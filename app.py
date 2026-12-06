@@ -84,6 +84,7 @@ async def ws(sock: WebSocket, model: str = "natural"):
             if model.steps % 15 == 0 or paused:
                 st = model.stats()
                 st["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+                st["zone"] = getattr(model, "bond_zone", [])   # the bond zone outline, if "Show the zone" is on
                 await sock.send_text(json.dumps(dict(type="stats", **st)))
             await asyncio.sleep(max(0.0, dt - (time.perf_counter() - t0)))
     except (WebSocketDisconnect, RuntimeError):

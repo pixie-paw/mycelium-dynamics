@@ -47,7 +47,7 @@ fetch("/web/presets.json").then(r => r.json()).then(d => { PRESETS = d.presets; 
 const sync = {};                      // id -> functions that update every copy of that control
 
 let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
-let frame = null, paused = false, steps = [];
+let frame = null, paused = false, steps = [], zone = [];   // zone: the bond zone outline (when shown)
 
 // ---------------- active stones (switched on in the panel, later by the ESP32s) ----------------
 const STONES_KEY = "mycelium-dynamics-stones", STONE_IDS = ["k1", "k2", "k3", "k4"];
@@ -132,6 +132,7 @@ function connect() {
       send({ type: "stones", ids: active });
       if (paused) send({ type: "pause", on: true });
     } else if (m.type === "stats") {
+      zone = m.zone || [];
       // while paused the model doesn't step, so "ms/step" would only measure packing the picture: say "paused" instead
       const end = paused ? "paused" : `${m.ms} ms/step`;
       statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${end}`;
@@ -418,6 +419,16 @@ function draw() {
     const a = 1 - (now - s.t) / 1200;
     ctx.strokeStyle = `rgba(200,200,200,${0.5 * a})`; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(s.x * S, s.y * S, values.contact * S * (0.5 + 0.5 * (1 - a)), 0, 7); ctx.stroke();
+  }
+
+  // the fast bond zone between the active stones: one faint thin line, only with "Show the zone" on
+  if (zone.length && active.length) {
+    ctx.strokeStyle = "rgba(220,214,200,0.28)"; ctx.lineWidth = 1;
+    for (const poly of zone) {
+      ctx.beginPath();
+      poly.forEach(([x, y], i) => i ? ctx.lineTo(x * S, y * S) : ctx.moveTo(x * S, y * S));
+      ctx.closePath(); ctx.stroke();
+    }
   }
 
   // stones, drawn on top so the hyphae start at their edge

@@ -95,7 +95,13 @@ What an active stone does is set by **templates** in `sim/interactions.py`. Each
    - 3 or 4 stones: the growth near each stone points toward the others (the sum of the directions to them), so you get 3 or 4 bundles aiming into the middle.
 
    "Alignment strength" is how hard the tips turn (it fades out toward the edge of the area), and "Spread" is how wide each bundle fans out. Outside the areas the mycelium grows as usual.
-2. **Pulse and feed** (off by default). The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse every "Time between pulses" (settings in the Stones group).
+2. **Fast bond zone** (on by default). Tips grow faster ("Speed in the zone", 2.5× by default) inside a zone that depends on the active stones, so the bond between them shows up before the rest:
+   - 1 stone: a ring around it.
+   - 2 stones: a band from one to the other.
+   - 3 or 4 stones: with "Zone shape" set to "Area between the stones", the whole area between them (their outline, made wider by "Zone width"). With "Lines between every pair", only bands along the lines from each stone to each other one.
+
+   Tick "Show the zone" to see it as a faint thin outline. It's only a guide, and off by default.
+3. **Pulse and feed** (off by default). The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse every "Time between pulses" (settings in the Stones group).
 
 A new template is a small class with a `step()` and its own `PARAMS`, added to `TEMPLATES` in `sim/interactions.py`. Its settings show up in the box automatically.
 
