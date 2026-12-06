@@ -1,0 +1,267 @@
+// The page: draws what the Python model sends, and sends back sliders, footsteps and stone touches.
+// No glow anywhere: plain lines, the signal only changes their colour.
+
+const cv = document.getElementById("floor"), ctx = cv.getContext("2d");
+const statusEl = document.getElementById("status"), panel = document.getElementById("panel");
+const KEY = "mycelium-dynamics-params";
+const GROUP_NOTES = {
+  Growth: "How a single tip moves. Only the tips grow, the rest of a hypha stays where it was laid down.",
+  Branching: "How often and how far apart the mycelium splits.",
+  Thickness: "Busy hyphae carry more food and get thicker. Unused ones die back.",
+  Food: "The substrate in the floor. Tips eat it, spend it on growing, and get some from the network behind them.",
+  Network: "Fusing turns the branching tree into a connected network.",
+  Signal: "An excitation sends a signal along the hyphae (not through the air).",
+  Response: "What a tip does while the signal is on it.",
+  Footsteps: "People are only tracked in the interaction zone.",
+  Stones: "Touching a stone lid (ESP32) on the main canvas.",
+  Start: "Only used when you press Reset.",
+  View: "Only changes the drawing.",
+};
+const OPEN = new Set(["Growth", "Branching", "Response"]);
+
+let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
+let frame = null, paused = false, steps = [], touched = new Set();
+
+// ---------------- half floats (the segments come as float16 to keep frames small) ----------------
+const F16 = new Float32Array(65536);
+for (let h = 0; h < 65536; h++) {
+  const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
+  F16[h] = e === 0 ? s * Math.pow(2, -14) * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * Math.pow(2, e - 15) * (1 + f / 1024);
+}
+
+function parse(buf) {
+  const head = new Int32Array(buf, 0, 5), [ns, nt, fc, fr, nw] = head;
+  let o = 20;
+  const raw = new Uint16Array(buf, o, ns * 6); o += ns * 12;
+  const seg = new Float32Array(ns * 6);
+  for (let i = 0; i < raw.length; i++) seg[i] = F16[raw[i]];
+  const tips = new Float32Array(buf, o, nt * 3); o += nt * 12;
+  const walk = new Float32Array(buf, o, nw * 2); o += nw * 8;
+  const food = fc ? new Uint8Array(buf, o, fc * fr) : null;
+  return { ns, seg, nt, tips, nw, walk, fc, fr, food };
+}
+
+// ---------------- connection ----------------
+function connect() {
+  sock = new WebSocket(`ws://${location.host}/ws`);
+  sock.binaryType = "arraybuffer";
+  sock.onmessage = e => {
+    if (typeof e.data !== "string") { frame = parse(e.data); return; }
+    const m = JSON.parse(e.data);
+    if (m.type === "setup") {
+      PARAMS = m.params; LAYOUT = m.layout;
+      const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+      for (const p of PARAMS) values[p.id] = p.id in saved ? saved[p.id] : p.value;
+      buildPanel(); resize();
+      send({ type: "params", values });
+      send({ type: "reset" });
+      for (const id of touched) send({ type: "touch", id, on: true });
+      if (paused) send({ type: "pause", on: true });
+    } else if (m.type === "stats") {
+      statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${m.ms} ms/step`;
+    }
+  };
+  sock.onclose = () => { statusEl.textContent = "disconnected, retrying…"; setTimeout(connect, 1000); };
+}
+const send = m => sock && sock.readyState === 1 && sock.send(JSON.stringify(m));
+
+// ---------------- the slider panel, built from PARAMS ----------------
+function fmt(p, v) {
+  if (p.type === "select") return "";
+  const d = p.step < 0.1 ? 2 : p.step < 1 ? 1 : 0;
+  return Number(v).toFixed(d) + (p.unit ? " " + p.unit : "");
+}
+function setValue(p, v) {
+  values[p.id] = v;
+  localStorage.setItem(KEY, JSON.stringify(values));
+  send({ type: "param", id: p.id, value: v });
+  if (p.kind === "reset") { pendingReset.add(p.id); markPending(); }
+}
+function markPending() {
+  for (const el of panel.querySelectorAll(".tag")) el.classList.toggle("pending", pendingReset.has(el.dataset.id));
+}
+function buildPanel() {
+  panel.innerHTML = "";
+  const groups = {};
+  for (const p of PARAMS) (groups[p.group] = groups[p.group] || []).push(p);
+  for (const [g, list] of Object.entries(groups)) {
+    const det = document.createElement("details");
+    if (OPEN.has(g)) det.open = true;
+    det.innerHTML = `<summary>${g}</summary>` + (GROUP_NOTES[g] ? `<div class="group-note">${GROUP_NOTES[g]}</div>` : "");
+    for (const p of list) det.appendChild(row(p));
+    panel.appendChild(det);
+  }
+}
+function row(p) {
+  const r = document.createElement("div"); r.className = "row";
+  const tag = p.kind === "reset" ? `<span class="tag" data-id="${p.id}" title="Press Reset to use this">on reset</span>` : "";
+  const v = values[p.id];
+  if (p.type === "toggle") {
+    r.innerHTML = `<label class="toggle"><input type="checkbox" ${v ? "checked" : ""}> ${p.label}${tag}</label><div class="hint">${p.hint}</div>`;
+    r.querySelector("input").onchange = e => setValue(p, e.target.checked);
+  } else if (p.type === "select") {
+    r.innerHTML = `<div class="top"><label>${p.label}${tag}</label></div><select>${p.options.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("")}</select><div class="hint">${p.hint}</div>`;
+    r.querySelector("select").onchange = e => setValue(p, e.target.value);
+  } else {
+    r.innerHTML = `<div class="top"><label>${p.label}${tag}</label><span class="val">${fmt(p, v)}</span></div>
+      <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}"><div class="hint">${p.hint}</div>`;
+    const inp = r.querySelector("input"), out = r.querySelector(".val");
+    inp.oninput = () => { const x = parseFloat(inp.value); out.textContent = fmt(p, x); setValue(p, x); };
+    inp.ondblclick = () => { inp.value = p.value; inp.oninput(); };   // double-click: back to default
+  }
+  return r;
+}
+
+document.getElementById("reset").onclick = () => { send({ type: "reset" }); steps = []; pendingReset.clear(); markPending(); };
+document.getElementById("pause").onclick = e => {
+  paused = !paused; e.target.classList.toggle("on", paused); e.target.textContent = paused ? "Play" : "Pause";
+  send({ type: "pause", on: paused });
+};
+document.getElementById("defaults").onclick = () => {
+  for (const p of PARAMS) values[p.id] = p.value;
+  localStorage.setItem(KEY, JSON.stringify(values));
+  send({ type: "params", values }); send({ type: "reset" });
+  pendingReset.clear(); buildPanel();
+};
+
+// ---------------- the floor: metres to pixels ----------------
+let S = 100, DPR = 1;                 // pixels per metre (CSS px)
+function resize() {
+  if (!LAYOUT) return;
+  const box = document.getElementById("stage").getBoundingClientRect();
+  S = Math.min(box.width / LAYOUT.width, box.height / LAYOUT.depth);
+  DPR = window.devicePixelRatio || 1;
+  cv.style.width = LAYOUT.width * S + "px"; cv.style.height = LAYOUT.depth * S + "px";
+  cv.width = Math.round(LAYOUT.width * S * DPR); cv.height = Math.round(LAYOUT.depth * S * DPR);
+}
+window.addEventListener("resize", resize);
+
+function toWorld(e) {
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left) / S, (e.clientY - r.top) / S];
+}
+const inZone = ([x, y]) => { const z = LAYOUT.interaction; return x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h; };
+function stoneAt([x, y]) {
+  for (const s of LAYOUT.stones) if (Math.hypot(s.x - x, s.y - y) < LAYOUT.stone_r) return s;
+  return null;
+}
+
+// ---------------- footsteps from the mouse ----------------
+const STRIDE = 0.35;                  // metres of mouse travel per footstep
+let last = null, walked = 0, side = 1;
+function step(x, y, hx, hy) {
+  // feet land a little left and right of the walking line
+  const off = 0.09 * side; side = -side;
+  const px = x - hy * off, py = y + hx * off;
+  send({ type: "step", x: px, y: py });
+  steps.push({ x: px, y: py, t: performance.now() });
+}
+cv.addEventListener("mousemove", e => {
+  if (!LAYOUT) return;
+  const p = toWorld(e);
+  cv.style.cursor = stoneAt(p) ? "pointer" : "crosshair";
+  if (!inZone(p) || e.shiftKey) { last = null; return; }
+  if (last) {
+    const dx = p[0] - last[0], dy = p[1] - last[1], d = Math.hypot(dx, dy);
+    walked += d;
+    if (walked >= STRIDE && d > 0) { walked = 0; step(p[0], p[1], dx / d, dy / d); }
+  }
+  last = p;
+});
+cv.addEventListener("mouseleave", () => { last = null; });
+cv.addEventListener("click", e => {
+  if (!LAYOUT) return;
+  const p = toWorld(e), s = stoneAt(p);
+  if (s) {
+    const on = !touched.has(s.id);
+    on ? touched.add(s.id) : touched.delete(s.id);
+    send({ type: "touch", id: s.id, on });
+  } else if (inZone(p)) {
+    send({ type: "step", x: p[0], y: p[1] });
+    steps.push({ x: p[0], y: p[1], t: performance.now() });
+  }
+});
+
+// ---------------- drawing ----------------
+const LINE = [232, 224, 208], SIG = [240, 140, 70];   // warm white hyphae, orange where a signal passes
+const foodCanvas = document.createElement("canvas"), fctx = foodCanvas.getContext("2d");
+const MM = 0.9;                       // how many CSS px one millimetre of hypha thickness is drawn as
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!LAYOUT) return;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = "#0b0b0b"; ctx.fillRect(0, 0, LAYOUT.width * S, LAYOUT.depth * S);
+  const f = frame;
+
+  // the food, as grey
+  if (f && f.food) {
+    if (foodCanvas.width !== f.fc || foodCanvas.height !== f.fr) { foodCanvas.width = f.fc; foodCanvas.height = f.fr; }
+    const img = fctx.createImageData(f.fc, f.fr), d = img.data;
+    for (let k = 0; k < f.food.length; k++) { const v = f.food[k]; d[k * 4] = d[k * 4 + 1] = d[k * 4 + 2] = 255; d[k * 4 + 3] = v * 0.22; }
+    fctx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(foodCanvas, 0, 0, f.fc * 0.05 * S, f.fr * 0.05 * S);
+  }
+
+  // zones
+  const z = LAYOUT.interaction;
+  ctx.fillStyle = "rgba(255,255,255,0.025)"; ctx.fillRect(z.x * S, z.y * S, z.w * S, z.h * S);
+  ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo((z.x + z.w) * S, 0); ctx.lineTo((z.x + z.w) * S, LAYOUT.depth * S); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#555"; ctx.font = "11px system-ui";
+  ctx.fillText("interaction zone", 8, 16); ctx.fillText("main canvas", (z.x + z.w) * S + 8, 16);
+
+  // hyphae: grouped by thickness and signal so we only stroke a few paths
+  if (f) {
+    const seg = f.seg, buckets = new Map();
+    for (let i = 0; i < f.ns; i++) {
+      const o = i * 6, w = Math.max(0.5, Math.round(seg[o + 4] * MM * 2) / 2), s = Math.min(4, Math.round(seg[o + 5] * 4));
+      const k = w * 10 + s;
+      let p = buckets.get(k);
+      if (!p) { p = { w, s, path: new Path2D() }; buckets.set(k, p); }
+      p.path.moveTo(seg[o] * S, seg[o + 1] * S); p.path.lineTo(seg[o + 2] * S, seg[o + 3] * S);
+    }
+    ctx.lineCap = "round";
+    for (const b of [...buckets.values()].sort((a, c) => a.s - c.s)) {
+      const t = b.s / 4, c = LINE.map((v, i) => Math.round(v + (SIG[i] - v) * t));
+      ctx.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${0.55 + 0.45 * Math.min(1, b.w / 2)})`;
+      ctx.lineWidth = b.w; ctx.stroke(b.path);
+    }
+    // tips: small dots, orange while a signal affects them
+    for (let i = 0; i < f.nt; i++) {
+      const x = f.tips[i * 3] * S, y = f.tips[i * 3 + 1] * S, b = Math.min(1, f.tips[i * 3 + 2]);
+      const c = LINE.map((v, k) => Math.round(v + (SIG[k] - v) * b));
+      ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
+    // simulated visitors
+    ctx.fillStyle = "#777";
+    for (let i = 0; i < f.nw; i++) { ctx.beginPath(); ctx.arc(f.walk[i * 2] * S, f.walk[i * 2 + 1] * S, 4, 0, 7); ctx.fill(); }
+  }
+
+  // footsteps you made: a thin ring that fades
+  const now = performance.now();
+  steps = steps.filter(s => now - s.t < 1200);
+  for (const s of steps) {
+    const a = 1 - (now - s.t) / 1200;
+    ctx.strokeStyle = `rgba(200,200,200,${0.5 * a})`; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(s.x * S, s.y * S, values.contact * S * (0.5 + 0.5 * (1 - a)), 0, 7); ctx.stroke();
+  }
+
+  // stones, drawn on top so the hyphae start at their edge
+  for (const s of LAYOUT.stones) {
+    const on = touched.has(s.id);
+    ctx.fillStyle = on ? "#3a2618" : "#202020"; ctx.strokeStyle = on ? "#e08a4a" : "#555"; ctx.lineWidth = on ? 2 : 1;
+    ctx.beginPath(); ctx.arc(s.x * S, s.y * S, LAYOUT.stone_r * S, 0, 7); ctx.fill(); ctx.stroke();
+    if (on) {
+      ctx.strokeStyle = "rgba(224,138,74,0.35)"; ctx.setLineDash([3, 5]);
+      ctx.beginPath(); ctx.arc(s.x * S, s.y * S, (LAYOUT.stone_r + values.stone_reach) * S, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.fillStyle = on ? "#f0b080" : "#888"; ctx.font = "11px system-ui"; ctx.textAlign = "center";
+    ctx.fillText(s.id, s.x * S, s.y * S + 4); ctx.textAlign = "left";
+  }
+}
+
+connect();
+requestAnimationFrame(draw);
