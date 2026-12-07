@@ -36,6 +36,14 @@ app = FastAPI()
 app.mount("/web", StaticFiles(directory=HERE / "web"), name="web")
 
 
+# the browser must always ask for the newest page and scripts, so new code shows up after a restart and a refresh
+@app.middleware("http")
+async def no_cache(request, call_next):
+    resp = await call_next(request)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 @app.get("/")
 def index():
     return FileResponse(HERE / "web" / "index.html")
