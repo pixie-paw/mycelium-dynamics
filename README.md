@@ -30,9 +30,45 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 
 - Move the mouse over the **interaction zone** (the left part) to walk. Every 35 cm of mouse movement is a footstep, landing a bit left and right of your path like real feet. A click there is a single footstep. Hold Shift to move without stepping.
 - Click a **stone** on the main canvas to put your hand on it, click again to take it off. A touched stone turns orange.
+- **Growth speed** in the top bar makes everything grow and react faster or slower at once, without changing how it grows. It's the same as "Time speed" in the Growth group, and double-clicking it puts it back to 1×.
 - **Reset** starts the mycelium again. Settings marked "on reset" only do something after you press it.
 - **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
 - Your settings are saved in the browser, so they survive a reload.
+
+## v3 Organisms
+
+The third tab, **v3 Organisms** (http://localhost:8765/#organism), runs a different growth model, built on top of the natural one in `sim/organism.py`. v1 and v2 don't change. It's inspired by how a slime mould grows from above: a dense core, thick veins that split into thinner ones, and rounded lobes at the edge.
+
+- **Every start point is one organism with an edge.** The edge moves outward at "Edge speed" and has "Lobes" (petals) with a "Lobe depth". Tips that reach the edge wait there, so they pile up along it, and tips keep pointing away from their organism's middle ("Outward pull").
+- **Veins.** Fused hyphae only stay alive for "Vein memory" seconds unless they lead to a growing tip. So behind the edge only a few thick veins stay.
+- **Max coverage** (default 68%). Near the limit the edges slow down and side branches stop. Over it, the edges pull back and die-back gets stronger. It settles just under the limit and keeps slowly "Breathing".
+- **Reacting.** A tip that a signal reaches may cross the edge, so steps and touched stones make hyphae break out of the outline.
+
+v3 keeps its own settings (separate from v1 and v2), and the 4 presets only show in v1 and v2. Switching between v3 and the other tabs starts a fresh mycelium, because it's a different model. At 68% coverage the organisms grow into each other. Below about 45% they stay separate, flower-like shapes.
+
+## v1 and v2: two views of the natural model
+
+v1 and v2 are two ways of drawing the same natural mycelium. The growth, the presets and all the physics settings are shared, only the drawing changes.
+
+- **v1 Lines** (http://localhost:8765/#lines) is the first version: plain lines, thicker where the hyphae carry more.
+- **v2 Point cloud** (http://localhost:8765/#pointcloud) draws every hypha as a trail of fine dots, like a LiDAR scan. Busy cords get more dots, and a scan line sweeps across the floor and lights up the dots it passes. It has its own "Point cloud look" settings at the top of the panel (dot density, scan noise, dot size, scan speed, fade). Those stay in the browser and don't touch the model.
+
+Each view has its own address, so you can bookmark both. The point cloud is heavier to draw, so on a full floor it can drop below 60 fps. Fewer dots per cm helps.
+
+## Readouts: is it pleasant to look at?
+
+Above the floor there are two live numbers, updated every second. Hover them for an explanation. They turn green in their sweet spot.
+
+- **Complexity** is the fractal dimension of the pattern, measured by box counting (cover the floor with boxes from 2 to 64 cm and see how the number of boxes with a hypha in them grows as the boxes shrink). 1 is a single line, 2 is a filled floor. Research on "fractal fluency" by Richard Taylor and colleagues finds that people like natural patterns around 1.3 to 1.5 best. Shorter branches, more side branches and more wiggle push it up.
+- **Coverage** is how much of the floor has hyphae on it, counted in 4 cm cells (about the smallest gap you still see as empty floor). A third to a half leaves enough empty space for the floor not to read as noise. Die-back and max tips push it down.
+
+Both are worked out in the page from what it already draws, so they don't change the model.
+
+## Presets
+
+At the top of the settings panel there are four presets: Guerrilla runners, Phalanx mat, Foraging network and Spiking nerves. Clicking one sets every slider for that look and starts the mycelium again. If you then move a slider, the preset says "(changed)", and clicking it again takes you back. "No preset" turns them off and goes back to the default settings. Picking a preset keeps your growth speed.
+
+The presets live in `web/presets.json`, our small preset database. [PRESETS.md](PRESETS.md) explains each one and links the research behind it.
 
 ## How the natural model works
 
@@ -77,7 +113,7 @@ and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32
 - `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
 - `sim/mycelium.py` is the model.
 - `app.py` runs the model at 30 steps a second and streams it to the page.
-- `web/` is the page.
+- `web/` is the page, and `web/presets.json` holds the presets. `web/pointcloud.js` is the v2 point cloud drawing, and `web/readouts.js` works out the two readouts.
 
 ## Limits
 

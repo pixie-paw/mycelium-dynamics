@@ -3,7 +3,7 @@
 
 const cv = document.getElementById("floor"), ctx = cv.getContext("2d");
 const statusEl = document.getElementById("status"), panel = document.getElementById("panel");
-const KEY = "mycelium-dynamics-params";
+let KEY = "mycelium-dynamics-params";        // v3 keeps its own settings under "-v3" (see connect)
 const GROUP_NOTES = {
   Growth: "How a single tip moves. Only the tips grow, the rest of a hypha stays where it was laid down.",
   Branching: "How often and how far apart the mycelium splits.",
@@ -16,8 +16,35 @@ const GROUP_NOTES = {
   Stones: "Touching a stone lid (ESP32) on the main canvas.",
   Start: "Only used when you press Reset.",
   View: "Only changes the drawing.",
+  Organism: "v3 only: every start point grows as one organism with an edge, and the floor never gets fuller than Max coverage.",
 };
-const OPEN = new Set(["Growth", "Branching", "Response"]);
+const OPEN = new Set([]);
+// the 7 settings to reach for first, in the order you'd usually try them, with what each one does to the picture
+const KEY_SETTINGS_V1 = [
+  ["branch_len", "The size of the branches: short makes it bushy, long makes long runners."],
+  ["branch_angle", "How wide the mycelium fans out at every split."],
+  ["wiggle", "Straight lines or curly, searching ones."],
+  ["self_avoid", "Spread out over the floor or clump together."],
+  ["tip_speed", "How fast the whole thing grows."],
+  ["signal_reach", "How far a footstep or a touch travels through the network."],
+  ["resp_growth", "How strongly the mycelium reacts where the signal arrives."],
+];
+// in v3 the shape of the organisms matters most
+const KEY_SETTINGS_V3 = [
+  ["coverage_limit", "The most of the floor it may ever cover."],
+  ["lobes", "How many petals the edge of each organism has. 0 is a round disc."],
+  ["lobe_depth", "How deep the dips between the petals are."],
+  ["front_speed", "How fast the organisms get bigger."],
+  ["vein_memory", "Short leaves a few thick veins inside, long keeps a dense web."],
+  ["branch_len", "Short makes dense fans at the edge, long makes open, airy ones."],
+  ["resp_growth", "How strongly it reacts (and breaks out of its edge) where the signal arrives."],
+];
+let KEY_SETTINGS = KEY_SETTINGS_V1, KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
+const PRESET_KEY = "mycelium-dynamics-preset";
+const SOURCES = "https://github.com/pixie-paw/mycelium-dynamics/blob/main/PRESETS.md";
+let PRESETS = [], preset = localStorage.getItem(PRESET_KEY) || "", edited = false;
+fetch("/web/presets.json").then(r => r.json()).then(d => { PRESETS = d.presets; if (PARAMS.length) buildPanel(); });
+const sync = {};                      // id -> functions that update every copy of that control
 
 let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
 let frame = null, paused = false, steps = [], touched = new Set();
@@ -42,14 +69,21 @@ function parse(buf) {
 }
 
 // ---------------- connection ----------------
+const modelOf = v => v === "organism" ? "organism" : "natural";
+let sockModel = null;
 function connect() {
-  sock = new WebSocket(`ws://${location.host}/ws`);
+  sockModel = modelOf(view);
+  KEY = "mycelium-dynamics-params" + (sockModel === "organism" ? "-v3" : "");
+  KEY_SETTINGS = sockModel === "organism" ? KEY_SETTINGS_V3 : KEY_SETTINGS_V1;
+  KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
+  frame = null;
+  const me = sock = new WebSocket(`ws://${location.host}/ws?model=${sockModel}`);
   sock.binaryType = "arraybuffer";
   sock.onmessage = e => {
     if (typeof e.data !== "string") { frame = parse(e.data); return; }
     const m = JSON.parse(e.data);
     if (m.type === "setup") {
-      PARAMS = m.params; LAYOUT = m.layout;
+      PARAMS = m.params; LAYOUT = m.layout; values = {};
       const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
       for (const p of PARAMS) values[p.id] = p.id in saved ? saved[p.id] : p.value;
       buildPanel(); resize();
@@ -58,10 +92,13 @@ function connect() {
       for (const id of touched) send({ type: "touch", id, on: true });
       if (paused) send({ type: "pause", on: true });
     } else if (m.type === "stats") {
-      statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${m.ms} ms/step`;
+      // while paused the model doesn't step, so "ms/step" would only measure packing the picture: say "paused" instead
+      const end = paused ? "paused" : `${m.ms} ms/step`;
+      statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${end}`;
     }
   };
-  sock.onclose = () => { statusEl.textContent = "disconnected, retrying…"; setTimeout(connect, 1000); };
+  // retry only if this is still the socket we want (switching to or from v3 closes it on purpose)
+  me.onclose = () => { if (sock !== me) return; statusEl.textContent = "disconnected, retrying…"; setTimeout(connect, 1000); };
 }
 const send = m => sock && sock.readyState === 1 && sock.send(JSON.stringify(m));
 
@@ -73,6 +110,8 @@ function fmt(p, v) {
 }
 function setValue(p, v) {
   values[p.id] = v;
+  if (preset && !edited && p.id !== "time_scale") { edited = true; markPreset(); }
+  for (const f of sync[p.id] || []) f(v);
   localStorage.setItem(KEY, JSON.stringify(values));
   send({ type: "param", id: p.id, value: v });
   if (p.kind === "reset") { pendingReset.add(p.id); markPending(); }
@@ -82,6 +121,17 @@ function markPending() {
 }
 function buildPanel() {
   panel.innerHTML = "";
+  for (const k in sync) delete sync[k];
+  hookSpeed();
+  const key = document.createElement("section"); key.className = "key";
+  key.innerHTML = `<h2>Start here</h2><div class="group-note">The 7 settings that change the most. They're the same sliders as further down (marked ★), so moving one here moves that one too.</div>`;
+  for (const [id, why] of KEY_SETTINGS) {
+    const p = PARAMS.find(q => q.id === id);
+    if (p) key.appendChild(row(p, why));
+  }
+  if (modelOf(view) === "natural") panel.prepend(presetBox());   // the 4 presets are for the natural model
+  if (view === "pointcloud" && window.PointCloud) panel.prepend(PointCloud.panel(row));
+  panel.appendChild(key);
   const groups = {};
   for (const p of PARAMS) (groups[p.group] = groups[p.group] || []).push(p);
   for (const [g, list] of Object.entries(groups)) {
@@ -92,21 +142,26 @@ function buildPanel() {
     panel.appendChild(det);
   }
 }
-function row(p) {
-  const r = document.createElement("div"); r.className = "row";
+// a slider, toggle or dropdown for one setting. onSet and store are for settings that only live
+// in the browser (the point cloud look): they're not sent to the model.
+function row(p, why, onSet, store) {
+  const own = !!onSet, set = own ? onSet : setValue, vals = store || values;
+  const r = document.createElement("div"); r.className = "row" + (!own && KEY_IDS.has(p.id) && !why ? " starred" : "");
+  const star = !own && KEY_IDS.has(p.id) && !why ? `<span class="star" title="One of the 7 key settings">★</span>` : "";
   const tag = p.kind === "reset" ? `<span class="tag" data-id="${p.id}" title="Press Reset to use this">on reset</span>` : "";
-  const v = values[p.id];
+  const v = vals[p.id];
   if (p.type === "toggle") {
     r.innerHTML = `<label class="toggle"><input type="checkbox" ${v ? "checked" : ""}> ${p.label}${tag}</label><div class="hint">${p.hint}</div>`;
-    r.querySelector("input").onchange = e => setValue(p, e.target.checked);
+    r.querySelector("input").onchange = e => set(p, e.target.checked);
   } else if (p.type === "select") {
     r.innerHTML = `<div class="top"><label>${p.label}${tag}</label></div><select>${p.options.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("")}</select><div class="hint">${p.hint}</div>`;
-    r.querySelector("select").onchange = e => setValue(p, e.target.value);
+    r.querySelector("select").onchange = e => set(p, e.target.value);
   } else {
-    r.innerHTML = `<div class="top"><label>${p.label}${tag}</label><span class="val">${fmt(p, v)}</span></div>
-      <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}"><div class="hint">${p.hint}</div>`;
+    r.innerHTML = `<div class="top"><label>${star}${p.label}${tag}</label><span class="val">${fmt(p, v)}</span></div>
+      <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}"><div class="hint">${why || p.hint}</div>`;
     const inp = r.querySelector("input"), out = r.querySelector(".val");
-    inp.oninput = () => { const x = parseFloat(inp.value); out.textContent = fmt(p, x); setValue(p, x); };
+    if (!own) (sync[p.id] = sync[p.id] || []).push(x => { if (parseFloat(inp.value) !== x) inp.value = x; out.textContent = fmt(p, x); });
+    inp.oninput = () => { const x = parseFloat(inp.value); out.textContent = fmt(p, x); set(p, x); };
     inp.ondblclick = () => { inp.value = p.value; inp.oninput(); };   // double-click: back to default
   }
   return r;
@@ -116,13 +171,87 @@ document.getElementById("reset").onclick = () => { send({ type: "reset" }); step
 document.getElementById("pause").onclick = e => {
   paused = !paused; e.target.classList.toggle("on", paused); e.target.textContent = paused ? "Play" : "Pause";
   send({ type: "pause", on: paused });
+  statusEl.textContent = statusEl.textContent.replace(/[\d.]+ ms\/step$|paused$/, paused ? "paused" : "…");
 };
 document.getElementById("defaults").onclick = () => {
+  preset = ""; edited = false; localStorage.removeItem(PRESET_KEY);
   for (const p of PARAMS) values[p.id] = p.value;
   localStorage.setItem(KEY, JSON.stringify(values));
   send({ type: "params", values }); send({ type: "reset" });
   pendingReset.clear(); buildPanel();
 };
+
+// ---------------- the growth speed slider in the top bar (the "Time speed" setting) ----------------
+const speedIn = document.getElementById("speed"), speedOut = document.getElementById("speed-val");
+function hookSpeed() {
+  const p = PARAMS.find(q => q.id === "time_scale");
+  if (!p) return;
+  const show = x => { speedIn.value = x; speedOut.textContent = Number(x).toFixed(1) + "×"; };
+  show(values.time_scale);
+  (sync.time_scale = sync.time_scale || []).push(show);
+  speedIn.oninput = () => setValue(p, parseFloat(speedIn.value));
+  speedIn.ondblclick = () => setValue(p, p.value);
+}
+
+// ---------------- presets: whole sets of settings for one kind of look (web/presets.json) ----------------
+// pr = null means no preset: just the default settings. The growth speed is left as it is either way.
+function applyPreset(pr) {
+  const speed = values.time_scale;
+  for (const p of PARAMS) values[p.id] = p.value;          // every preset starts from the defaults
+  if (pr) Object.assign(values, pr.values);
+  values.time_scale = speed;
+  preset = pr ? pr.id : ""; edited = false;
+  localStorage.setItem(KEY, JSON.stringify(values));
+  pr ? localStorage.setItem(PRESET_KEY, preset) : localStorage.removeItem(PRESET_KEY);
+  send({ type: "params", values }); send({ type: "reset" });
+  steps = []; pendingReset.clear(); buildPanel();
+}
+function presetBox() {
+  const box = document.createElement("section"); box.className = "presets";
+  box.innerHTML = `<h2>Presets</h2><div class="group-note">Four very different kinds of mycelium. Picking one sets all the sliders and starts again. It keeps your growth speed.
+    <a href="${SOURCES}" target="_blank" rel="noopener">Where they come from</a></div><div class="cards"></div>`;
+  const cards = box.querySelector(".cards");
+  for (const pr of PRESETS) {
+    // a div, not a button, so the source links inside it can be clicked on their own
+    const b = document.createElement("div"); b.className = "card"; b.dataset.id = pr.id; b.tabIndex = 0; b.setAttribute("role", "button");
+    const links = (pr.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener">${s.label}</a>`).join(" · ");
+    b.innerHTML = `<b>${pr.name}</b><span>${pr.short}</span>` + (links ? `<small>Based on: ${links}</small>` : "");
+    b.onclick = e => { if (!e.target.closest("a")) applyPreset(pr); };
+    b.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); applyPreset(pr); } };
+    cards.appendChild(b);
+  }
+  const none = document.createElement("button"); none.className = "card none"; none.dataset.id = "";
+  none.innerHTML = `<b>No preset</b><span>Turns the presets off and goes back to the default settings.</span>`;
+  none.onclick = () => applyPreset(null);
+  cards.appendChild(none);
+  setTimeout(markPreset);
+  return box;
+}
+function markPreset() {
+  for (const c of panel.querySelectorAll(".card")) {
+    const on = c.dataset.id === preset;
+    c.classList.toggle("on", on);
+    c.classList.toggle("edited", on && edited && c.dataset.id !== "");
+    c.title = on && edited ? "You changed some sliders since picking this preset. Click to go back to it." : "";
+  }
+}
+
+// ---------------- three views: v1 lines and v2 point cloud of the natural model, v3 organisms ----------------
+// The view is in the address (#lines, #pointcloud or #organism), so each one can be bookmarked and reloads where you were.
+const VIEWS = ["lines", "pointcloud", "organism"];
+const viewFromHash = () => VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "lines";
+let view = viewFromHash();
+function setView(v) {
+  view = v;
+  if (sock && sockModel !== modelOf(v)) {             // v3 runs a different model: start a new connection
+    const old = sock; sock = null; old.close(); steps = []; connect();
+  }
+  if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
+  for (const t of document.querySelectorAll(".views a")) t.classList.toggle("on", t.dataset.view === v);
+  if (PARAMS.length) buildPanel();
+}
+window.addEventListener("hashchange", () => setView(viewFromHash()));
+setView(view);
 
 // ---------------- the floor: metres to pixels ----------------
 let S = 100, DPR = 1;                 // pixels per metre (CSS px)
@@ -190,12 +319,13 @@ const MM = 0.9;                       // how many CSS px one millimetre of hypha
 function draw() {
   requestAnimationFrame(draw);
   if (!LAYOUT) return;
+  const f = frame, pc = view === "pointcloud" && window.PointCloud;
+  if (pc) PointCloud.render(ctx, f, S, DPR, LAYOUT, performance.now());   // v2 draws the floor and the dots itself
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = "#0b0b0b"; ctx.fillRect(0, 0, LAYOUT.width * S, LAYOUT.depth * S);
-  const f = frame;
+  if (!pc) { ctx.fillStyle = "#0b0b0b"; ctx.fillRect(0, 0, LAYOUT.width * S, LAYOUT.depth * S); }
 
-  // the food, as grey
-  if (f && f.food) {
+  // the food, as grey (lines view only)
+  if (!pc && f && f.food) {
     if (foodCanvas.width !== f.fc || foodCanvas.height !== f.fr) { foodCanvas.width = f.fc; foodCanvas.height = f.fr; }
     const img = fctx.createImageData(f.fc, f.fr), d = img.data;
     for (let k = 0; k < f.food.length; k++) { const v = f.food[k]; d[k * 4] = d[k * 4 + 1] = d[k * 4 + 2] = 255; d[k * 4 + 3] = v * 0.22; }
@@ -214,7 +344,7 @@ function draw() {
   ctx.fillText("interaction zone", 8, 16); ctx.fillText("main canvas", (z.x + z.w) * S + 8, 16);
 
   // hyphae: grouped by thickness and signal so we only stroke a few paths
-  if (f) {
+  if (f && !pc) {
     const seg = f.seg, buckets = new Map();
     for (let i = 0; i < f.ns; i++) {
       const o = i * 6, w = Math.max(0.5, Math.round(seg[o + 4] * MM * 2) / 2), s = Math.min(4, Math.round(seg[o + 5] * 4));
@@ -235,6 +365,8 @@ function draw() {
       const c = LINE.map((v, k) => Math.round(v + (SIG[k] - v) * b));
       ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
     }
+  }
+  if (f) {
     // simulated visitors
     ctx.fillStyle = "#777";
     for (let i = 0; i < f.nw; i++) { ctx.beginPath(); ctx.arc(f.walk[i * 2] * S, f.walk[i * 2 + 1] * S, 4, 0, 7); ctx.fill(); }
@@ -262,6 +394,9 @@ function draw() {
     ctx.fillText(s.id, s.x * S, s.y * S + 4); ctx.textAlign = "left";
   }
 }
+
+// the complexity and coverage readouts, once a second (readouts.js)
+setInterval(() => { if (window.Readouts && LAYOUT) Readouts.show(Readouts.measure(frame, LAYOUT)); }, 1000);
 
 connect();
 requestAnimationFrame(draw);
