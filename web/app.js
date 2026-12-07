@@ -16,9 +16,10 @@ const GROUP_NOTES = {
   Stones: "Used by the \"Pulse and feed\" stone template (in Stone interaction at the top).",
   Start: "Only used when you press Reset.",
   View: "Only changes the drawing.",
+  "Natural forms": "v4 only: every stone grows one natural growth form, all four at the same time. Pick a form per stone, then press Reset.",
   Organism: "v3 only: every start point grows as one organism with an edge, and the floor never gets fuller than Max coverage.",
 };
-const OPEN = new Set([]);
+const OPEN = new Set(["Natural forms"]);
 // the 7 settings to reach for first, in the order you'd usually try them, with what each one does to the picture
 const KEY_SETTINGS_V1 = [
   ["branch_len", "The size of the branches: short makes it bushy, long makes long runners."],
@@ -38,6 +39,16 @@ const KEY_SETTINGS_V3 = [
   ["vein_memory", "Short leaves a few thick veins inside, long keeps a dense web."],
   ["branch_len", "Short makes dense fans at the edge, long makes open, airy ones."],
   ["resp_growth", "How strongly it reacts (and breaks out of its edge) where the signal arrives."],
+];
+// in v4 you pick a form per stone and its size
+const KEY_SETTINGS_V4 = [
+  ["k1_form", "The growth form of k1."],
+  ["k2_form", "The growth form of k2."],
+  ["k3_form", "The growth form of k3."],
+  ["k4_form", "The growth form of k4."],
+  ["k1_size", "How big k1's colony gets (each stone has its own size further down)."],
+  ["time_scale", "How fast everything grows."],
+  ["base_width", "The thickness of all the hyphae."],
 ];
 let KEY_SETTINGS = KEY_SETTINGS_V1, KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
 const PRESET_KEY = "mycelium-dynamics-preset";
@@ -147,12 +158,12 @@ function parse(buf) {
 }
 
 // ---------------- connection ----------------
-const modelOf = v => v === "organism" ? "organism" : "natural";
+const modelOf = v => v === "organism" ? "organism" : v === "forms" ? "forms" : "natural";
 let sockModel = null;
 function connect() {
   sockModel = modelOf(view);
-  KEY = "mycelium-dynamics-params" + (sockModel === "organism" ? "-v3" : "");
-  KEY_SETTINGS = sockModel === "organism" ? KEY_SETTINGS_V3 : KEY_SETTINGS_V1;
+  KEY = "mycelium-dynamics-params" + ({ organism: "-v3", forms: "-v4" }[sockModel] || "");
+  KEY_SETTINGS = { organism: KEY_SETTINGS_V3, forms: KEY_SETTINGS_V4 }[sockModel] || KEY_SETTINGS_V1;
   KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
   frame = null;
   const me = sock = new WebSocket(`ws://${location.host}/ws?model=${sockModel}`);
@@ -214,7 +225,7 @@ function buildPanel() {
   }
   if (modelOf(view) === "natural") panel.prepend(presetBox());   // the 4 presets are for the natural model
   if (view === "pointcloud" && window.PointCloud) panel.prepend(PointCloud.panel(row));
-  panel.prepend(stoneBox());                                       // the stone switches always sit on top
+  if (modelOf(view) !== "forms") panel.prepend(stoneBox());        // the stone switches sit on top (not in v4)
   panel.appendChild(key);
   const groups = {};
   for (const p of PARAMS) if (p.group !== SG) (groups[p.group] = groups[p.group] || []).push(p);
@@ -323,7 +334,7 @@ function markPreset() {
 
 // ---------------- three views: v1 lines and v2 point cloud of the natural model, v3 organisms ----------------
 // The view is in the address (#lines, #pointcloud or #organism), so each one can be bookmarked and reloads where you were.
-const VIEWS = ["lines", "pointcloud", "organism"];
+const VIEWS = ["lines", "pointcloud", "organism", "forms"];
 const viewFromHash = () => VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "lines";
 let view = viewFromHash();
 function setView(v) {
