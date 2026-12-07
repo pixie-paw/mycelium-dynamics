@@ -153,11 +153,15 @@ and `{"type": "stones", "ids": ["k1", "k3"]}` sets all the active stones at once
 
 and a footstep is `{"type": "step", "x": 1.2, "y": 0.8}` in metres. So the ESP32s (or the tracking) can send the same messages instead of the mouse.
 
+## Filament look
+The **Look** menu in the top bar switches how the hyphae are drawn: **Lines** (the normal drawing) or **Filament**. Filament keeps the same growth and only changes the drawing. Every hypha becomes a thin see-through hairline, a thick hypha (a vein or cord) becomes a bundle of parallel hairlines, and every hypha that ends gets a small bead. Where many lines run together the bundle gets brighter by itself, so there's no glow. It works in v1, v3 and v4, and its sliders (hairlines per mm, bundle spread, line width, opacity, beads) are in the "Filament look" box. They stay in the browser and never go to Python.
+
 ## Looking at your settings
 
 Whenever a setting changes, the server writes all the current settings of the page to `settings-live.json` (not in git). So if you like what you see, the settings that made it are in that file, and they can be turned into a preset.
 
 ## Files
+- `web/filament.js`: the Filament look (drawing only).
 
 - `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
 - `sim/mycelium.py` is the model, `sim/organism.py` the v3 model and `sim/interactions.py` the stone interaction templates.

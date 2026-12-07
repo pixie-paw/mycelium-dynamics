@@ -27,6 +27,9 @@
       <label class="steps-toggle" title="Turns the mouse footsteps in the interaction zone on or off. When it's off, moving or clicking there does nothing.">
         <input id="steps-on" type="checkbox" checked> Footsteps
       </label>
+      <label class="look-pick" title="How the hyphae are drawn in v1, v3 and v4. Filament: hairlines, bundles for thick hyphae and beads at the ends. Only the drawing changes.">
+        Look <select id="look"><option value="lines">Lines</option><option value="filament">Filament</option></select>
+      </label>
       <span id="status">connecting…</span>
     </header>
     <div id="readouts" title="Hover a number to see what it means"></div>
@@ -39,6 +42,7 @@
   <aside id="panel"></aside>
   <script src="/web/pointcloud.js"></script>
   <script src="/web/readouts.js"></script>
+  <script src="/web/filament.js"></script>
   <script src="/web/app.js"></script>
 </body>
 </html>
