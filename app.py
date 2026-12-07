@@ -50,6 +50,14 @@ async def ws(sock: WebSocket, model: str = "natural"):
     await sock.send_text(json.dumps(dict(type="setup", params=params, layout=LAYOUT)))
     paused = False
 
+    def snapshot():
+        """The page's current settings, saved to settings-live.json, so they can be looked at (or turned into a preset)."""
+        try:
+            (HERE / "settings-live.json").write_text(json.dumps(dict(model=sockModel, values=model.P), indent=1, default=str))
+        except OSError:
+            pass
+    sockModel = "organism" if isinstance(model, Organism) else "natural"
+
     async def receive():
         nonlocal paused
         while True:
@@ -57,10 +65,15 @@ async def ws(sock: WebSocket, model: str = "natural"):
             kind = msg.get("type")
             if kind == "param":
                 model.P[msg["id"]] = msg["value"]
+                snapshot()
             elif kind == "params":                      # a whole set at once (after a page reload)
                 model.P.update(msg["values"])
+                snapshot()
             elif kind == "step":
                 model.footstep(msg["x"], msg["y"])
+                z = LAYOUT["interaction"]
+                if z["x"] <= msg["x"] <= z["x"] + z["w"] and z["y"] <= msg["y"] <= z["y"] + z["h"]:
+                    stones.footstep(model, msg["x"], msg["y"])
             elif kind == "stones":                     # which stones are active: {"type":"stones","ids":["k1","k3"]}
                 stones.set_active(msg.get("ids", []))
             elif kind == "touch":                      # one stone on or off (the ESP32 hook)
@@ -84,7 +97,8 @@ async def ws(sock: WebSocket, model: str = "natural"):
             if model.steps % 15 == 0 or paused:
                 st = model.stats()
                 st["ms"] = round((time.perf_counter() - t0) * 1000, 1)
-                st["zone"] = getattr(model, "bond_zone", [])   # the bond zone outline, if "Show the zone" is on
+                st["zone"] = getattr(model, "bond_zone", [])
+                st["idle"] = [getattr(model, "idle_stone", None), getattr(model, "idle_phase", "")]   # the bond zone outline, if "Show the zone" is on
                 await sock.send_text(json.dumps(dict(type="stats", **st)))
             await asyncio.sleep(max(0.0, dt - (time.perf_counter() - t0)))
     except (WebSocketDisconnect, RuntimeError):
