@@ -318,6 +318,19 @@ class Idle:
     def stone(self, model):
         return next(s for s in model.L["stones"] if s["id"] == self.ORDER[self.i])
 
+    def _clear_zone(self, model):
+        """Take away what grew in the interaction zone on its own (the start points there), so the only
+        hyphae in the zone are the ones footsteps make."""
+        z, n = model.L["interaction"], model.n
+        inz = (model.nx[:n] >= z["x"]) & (model.nx[:n] <= z["x"] + z["w"]) & (model.ny[:n] >= z["y"]) & (model.ny[:n] <= z["y"] + z["h"])
+        model.fused[:n][inz] = 0.0
+        model.width[:n][inz] = np.minimum(model.width[:n][inz], 0.04)
+        model.alive[:n][inz] = False
+        for tp in model.tips:
+            if tp.goal is None and z["x"] <= tp.x <= z["x"] + z["w"] and z["y"] <= tp.y <= z["y"] + z["h"]:
+                tp.energy = -1
+        model.tips = [tp for tp in model.tips if tp.energy > 0]
+
     def _disc(self, model, s, R):
         n = model.n
         return np.hypot(model.nx[:n] - s["x"], model.ny[:n] - s["y"]) <= R
@@ -365,6 +378,8 @@ class Idle:
         now, s = model.t, self.stone(model)
         if self.t0 is None:
             self.t0 = now
+            if _p(model, "idle_quiet", True):
+                self._clear_zone(model)
         r = model.L["stone_r"]
         R = r + _p(model, "idle_radius", 1.2)
         age = now - self.t0
@@ -434,10 +449,8 @@ class Idle:
 class Seek:
     PARAMS = [
         dict(id="seek_on", group=G, label="Footsteps grow toward the stone", type="toggle", value=True,
-             hint="A footstep in the interaction zone sprouts hyphae at the foot that grow toward a stone: the closest touched stone, or else the stone that is blooming in the idle cycle."),
+             hint="A footstep in the interaction zone sprouts hyphae at the foot that grow toward a stone: the closest touched stone, or else the stone that is blooming in the idle cycle. They grow like the bloom: 'Bloom speed' and 'Bloom density' set them too."),
         dict(id="seek_tips", group=G, label="Hyphae per footstep", min=0, max=20, step=1, value=4),
-        dict(id="seek_speed", group=G, label="Footstep hyphae speed", min=1, max=15, step=0.5, value=6, unit="×",
-             hint="How much faster the footstep hyphae grow than the rest, so people see them leave their feet."),
         dict(id="seek_pull", group=G, label="Pull toward the stone", min=0, max=8, step=0.1, value=2.5,
              hint="How hard they turn toward the stone. Low lets them wander on the way, high makes straight lines."),
         dict(id="seek_join", group=G, label="Same person within", min=0, max=1.5, step=0.05, value=0.8, unit="m",
@@ -449,6 +462,7 @@ class Seek:
     def __init__(self):
         self.people = []                                 # the last step of every person walking now
         self.next_pid = 0
+        self.leaders = set()                             # the hyphae that draw the path (their side branches only fan out)
 
     def target(self, model, active, x, y):
         st = [s for s in model.L["stones"] if s["id"] in active]
@@ -473,7 +487,7 @@ class Seek:
             person = min(near, key=lambda p: math.hypot(p["x"] - x, p["y"] - y))
             person.update(x=x, y=y, t=model.t)
             for tp in model.tips:
-                if tp.goal is not None and tp.goal[-1] == person["pid"]:
+                if tp.goal is not None and tp.goal[0] != "side" and tp.goal[-1] == person["pid"]:
                     tp.goal = ("foot", x, y, person["pid"])
             return
         # a new person: a few hyphae at the foot. While they walk these only follow their steps.
@@ -489,6 +503,7 @@ class Seek:
             model._add_tip(x, y, aim + model.rng.uniform(-0.9, 0.9), node)
             if len(model.tips) > before:
                 model.tips[-1].goal = ("stone", s["id"], pid)
+                self.leaders.add(model.tips[-1].id)
 
     def _forget(self, model, gap):
         """People who haven't stepped for a while stopped walking: their path now grows on toward the stone."""
@@ -497,7 +512,7 @@ class Seek:
             return
         self.people = [p for p in self.people if p["pid"] not in gone]
         for tp in model.tips:
-            if tp.goal is not None and tp.goal[0] != "stone" and tp.goal[-1] in gone:
+            if tp.goal is not None and tp.goal[0] in ("foot", "wait") and tp.goal[-1] in gone:
                 p = gone[tp.goal[-1]]
                 s = self.target(model, [], p["x"], p["y"]) or min(model.L["stones"], key=lambda q: (q["x"] - p["x"]) ** 2 + (q["y"] - p["y"]) ** 2)
                 tp.goal = ("stone", s["id"], tp.goal[-1])
@@ -505,14 +520,34 @@ class Seek:
     def step(self, model, active, dt):
         stones = {s["id"]: s for s in model.L["stones"]}
         r = model.L["stone_r"]
-        pull, fast = _p(model, "seek_pull", 2.5), float(_p(model, "seek_speed", 6))
+        # footstep hyphae grow like the bloom: same speed and the same branching (the Bloom settings)
+        pull, fast = _p(model, "seek_pull", 2.5), float(_p(model, "idle_speed", 2))
+        fan = _p(model, "idle_branch", 14) / 100.0
         self._forget(model, _p(model, "seek_gap", 2))
+        side_len = 0.3 * _p(model, "idle_radius", 1.2)  # side fans are a small copy of the bloom
         for tp in model.tips:
             g = tp.goal
             if g is None:
                 continue
+            if g[0] in ("foot", "stone", "wait") and tp.id not in self.leaders:
+                g = tp.goal = ("side", tp.x, tp.y, g[-1])  # a new branch off the path: it fans out like the bloom
+            if g[0] == "side":
+                d = math.hypot(tp.x - g[1], tp.y - g[2])
+                if d > side_len:
+                    tp.energy = -1                        # the edge of the little fan
+                    continue
+                if d > 0.01:                              # outward from where it left the path, like the bloom
+                    out = math.atan2(tp.y - g[2], tp.x - g[1])
+                    tp.h += math.sin(out - tp.h) * 1.5 * dt
+                tp.fast = max(tp.fast, fast)
+                tp.energy = max(tp.energy, 1.0)
+                if d < side_len * 0.3:
+                    tp.to_branch = max(tp.to_branch, 0.03)          # a short stem first, then the fan
+                elif tp.to_branch > fan:
+                    tp.to_branch = fan * (0.5 + model.rng.random())
+                continue
             if g[0] == "wait":                            # reached the newest step: waits there for the next one
-                tp.fast, tp.to_branch = 0.0, 1.0
+                tp.fast = 0.0
                 tp.energy = max(tp.energy, 1.0)
                 continue
             if g[0] == "foot":
@@ -521,21 +556,24 @@ class Seek:
                     tp.goal = ("wait",) + g[1:]
                     tp.fast = 0.0
                     continue
-                turn, boost = pull * 2, 2.0               # keep up with a walk
-                tp.to_branch = 1.0                        # following steps: no new branches
+                turn, boost = pull * 2, 2.0               # a bit faster, to keep up with a walk
             else:
                 st = stones[g[1]]
                 gx, gy = st["x"], st["y"]
                 if math.hypot(gx - tp.x, gy - tp.y) < r + 0.06:
                     tp.goal = None                        # arrived: from here on it's a normal hypha
+                    self.leaders.discard(tp.id)
                     continue
                 turn, boost = pull, 1.0
-                if tp.to_branch < 0.15:
-                    tp.to_branch = 0.15 + 0.25 * model.rng.random()   # few, long splits: a few strands, not a sheet
+            if tp.to_branch > fan * 2:
+                tp.to_branch = fan * (1 + 2 * model.rng.random())   # the path sends off side fans now and then
             want = math.atan2(gy - tp.y, gx - tp.x)
             tp.h += math.sin(want - tp.h) * turn * dt
             tp.fast = max(tp.fast, fast * boost)
             tp.energy = max(tp.energy, 1.0)
+        model.tips = [tp for tp in model.tips if tp.energy > 0]
+        if len(self.leaders) > 200:
+            self.leaders &= {tp.id for tp in model.tips}
         return []
 
 
