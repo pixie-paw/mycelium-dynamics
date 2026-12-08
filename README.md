@@ -35,6 +35,20 @@ and open http://localhost:8765. Stop it with Ctrl+C in the terminal.
 - **Defaults** puts every setting back. Double-clicking a slider puts just that one back.
 - Your settings are saved in the browser, so they survive a reload.
 
+## v4 Natural forms
+
+The fourth tab, **v4 Natural forms** (http://localhost:8765/#forms), runs its own model in `sim/forms.py`, so v1 to v3 don't change. Every stone grows one natural growth form, all four at the same time, so you can compare them. Each colony is round and stops at its own size, so it stays a controlled shape. There are no footsteps or stone templates here.
+
+Pick a form for each stone in the dropdowns ("k1: form" and so on) and press **Reset** to grow it from the start:
+
+- **Rhizomorphic (thick cords):** a fixed number of rope-like cords that grow out from the stone and fork now and then.
+- **Tomentose (cottony mat):** runners that keep sprouting short, curly side hyphae, so they make a fuzzy, even disc.
+- **Rings:** straight thin runners that only grow fuzz in bands, so the colony shows rings around the stone (like a fungus growing on a day and night rhythm).
+- **Foraging fan (sparse, fractal):** branches that stop when they come close to another one, so they make a fractal fan with a lot of empty space.
+- **Sectors:** wedges that alternate between the cord look and the cottony look.
+
+Every stone has its own size and speed, and every form has a few sliders of its own (number of cords, curl, ring spacing, fan spacing and so on), all in the Natural forms group.
+
 ## v3 Organisms
 
 The third tab, **v3 Organisms** (http://localhost:8765/#organism), runs a different growth model, built on top of the natural one in `sim/organism.py`. v1 and v2 don't change. It's inspired by how a slime mould grows from above: a dense core, thick veins that split into thinner ones, and rounded lobes at the edge.

@@ -22,11 +22,13 @@ from sim.mycelium import Mycelium
 from sim.organism import Organism, PARAMS as ORGANISM_PARAMS
 from sim.params import PARAMS, LAYOUT
 from sim.interactions import StoneInteractions, PARAMS as INTERACTION_PARAMS
+from sim.forms import Forms, PARAMS as FORMS_PARAMS
 
 # which model a page gets: v1 and v2 draw the natural model, v3 the organisms
 # both get the stone interaction templates
 MODELS = {"natural": (Mycelium, PARAMS + INTERACTION_PARAMS),
-          "organism": (Organism, ORGANISM_PARAMS + INTERACTION_PARAMS)}
+          "organism": (Organism, ORGANISM_PARAMS + INTERACTION_PARAMS),
+          "forms": (Forms, FORMS_PARAMS)}        # v4: natural growth forms, no stone templates and no footsteps
 
 HERE = Path(__file__).parent
 FPS = 30
@@ -44,6 +46,7 @@ async def ws(sock: WebSocket, model: str = "natural"):
     await sock.accept()
     kind, params = MODELS.get(model, MODELS["natural"])
     model = kind()
+    interactive = not isinstance(model, Forms)
     for p in INTERACTION_PARAMS:
         model.P.setdefault(p["id"], p["value"])
     stones = StoneInteractions()
@@ -56,7 +59,7 @@ async def ws(sock: WebSocket, model: str = "natural"):
             (HERE / "settings-live.json").write_text(json.dumps(dict(model=sockModel, values=model.P), indent=1, default=str))
         except OSError:
             pass
-    sockModel = "organism" if isinstance(model, Organism) else "natural"
+    sockModel = "forms" if isinstance(model, Forms) else "organism" if isinstance(model, Organism) else "natural"
 
     async def receive():
         nonlocal paused
@@ -72,7 +75,7 @@ async def ws(sock: WebSocket, model: str = "natural"):
             elif kind == "step":
                 model.footstep(msg["x"], msg["y"])
                 z = LAYOUT["interaction"]
-                if z["x"] <= msg["x"] <= z["x"] + z["w"] and z["y"] <= msg["y"] <= z["y"] + z["h"]:
+                if interactive and z["x"] <= msg["x"] <= z["x"] + z["w"] and z["y"] <= msg["y"] <= z["y"] + z["h"]:
                     stones.footstep(model, msg["x"], msg["y"])
             elif kind == "stones":                     # which stones are active: {"type":"stones","ids":["k1","k3"]}
                 stones.set_active(msg.get("ids", []))
@@ -92,8 +95,10 @@ async def ws(sock: WebSocket, model: str = "natural"):
             t0 = time.perf_counter()
             if not paused:
                 model.step(dt)
-                stones.step(model, dt)
-            await sock.send_bytes(model.frame())
+                if interactive:
+                    stones.step(model, dt)
+            if model.n < 40000 or model.steps % 2 == 0 or paused:   # big pictures: every other step is enough
+                await sock.send_bytes(model.frame())
             if model.steps % 15 == 0 or paused:
                 st = model.stats()
                 st["ms"] = round((time.perf_counter() - t0) * 1000, 1)
