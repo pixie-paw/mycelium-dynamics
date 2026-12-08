@@ -54,7 +54,7 @@ let KEY_SETTINGS = KEY_SETTINGS_V1, KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]
 const PRESET_KEY = "mycelium-dynamics-preset";
 const SOURCES = "https://github.com/pixie-paw/mycelium-dynamics/blob/main/PRESETS.md";
 let PRESETS = [], preset = localStorage.getItem(PRESET_KEY) || "", edited = false;
-fetch("/web/presets.json").then(r => r.json()).then(d => { PRESETS = d.presets; if (PARAMS.length) buildPanel(); });
+fetch("web/presets.json").then(r => r.json()).then(d => { PRESETS = d.presets; if (PARAMS.length) buildPanel(); });
 const sync = {};                      // id -> functions that update every copy of that control
 
 let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
@@ -158,6 +158,22 @@ function parse(buf) {
 }
 
 // ---------------- connection ----------------
+// Locally the model runs in Python behind a websocket (app.py). On the website there's no server, so the same
+// Python runs in the browser (web/worker.js, with Pyodide). BrowserModel looks like a websocket to the rest of the page.
+const IN_BROWSER = !["localhost", "127.0.0.1"].includes(location.hostname) || new URLSearchParams(location.search).has("browser");
+class BrowserModel {
+  constructor(model) {
+    this.readyState = 0;
+    this.worker = new Worker("web/worker.js?" + Date.now(), { type: "module" })   // ?time: always the newest worker;
+    this.worker.onmessage = e => {
+      if (e.data.text && this.readyState === 0 && e.data.text.includes('"setup"')) this.readyState = 1;
+      this.onmessage && this.onmessage({ data: e.data.bytes || e.data.text });
+    };
+    this.worker.postMessage({ start: model, base: new URL(".", location.href).href });
+  }
+  send(text) { this.worker.postMessage({ text }); }
+  close() { this.readyState = 3; this.worker.terminate(); }
+}
 const modelOf = v => v === "organism" ? "organism" : v === "forms" ? "forms" : "natural";
 let sockModel = null;
 function connect() {
@@ -166,11 +182,12 @@ function connect() {
   KEY_SETTINGS = { organism: KEY_SETTINGS_V3, forms: KEY_SETTINGS_V4 }[sockModel] || KEY_SETTINGS_V1;
   KEY_IDS = new Set(KEY_SETTINGS.map(k => k[0]));
   frame = null;
-  const me = sock = new WebSocket(`ws://${location.host}/ws?model=${sockModel}`);
+  const me = sock = IN_BROWSER ? new BrowserModel(sockModel) : new WebSocket(`ws://${location.host}/ws?model=${sockModel}`);
   sock.binaryType = "arraybuffer";
   sock.onmessage = e => {
     if (typeof e.data !== "string") { frame = parse(e.data); return; }
     const m = JSON.parse(e.data);
+    if (m.type === "loading") { statusEl.textContent = m.text; return; }
     if (m.type === "setup") {
       PARAMS = m.params; LAYOUT = m.layout; values = {};
       const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
@@ -269,6 +286,13 @@ document.getElementById("pause").onclick = e => {
   paused = !paused; e.target.classList.toggle("on", paused); e.target.textContent = paused ? "Play" : "Pause";
   send({ type: "pause", on: paused });
   statusEl.textContent = statusEl.textContent.replace(/[\d.]+ ms\/step$|paused$/, paused ? "paused" : "…");
+};
+// the website has no server to write settings-live.json, so this copies the same thing as text
+document.getElementById("copy-settings").onclick = async e => {
+  const text = JSON.stringify({ model: sockModel, values, look, filament: window.Filament ? Filament.values : null }, null, 1);
+  try { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; }
+  catch { prompt("Copy your settings:", text); }
+  setTimeout(() => e.target.textContent = "Copy settings", 1500);
 };
 document.getElementById("defaults").onclick = () => {
   preset = ""; edited = false; localStorage.removeItem(PRESET_KEY);

@@ -9,6 +9,11 @@ There are two halves:
 
 The model runs in Python, and a small web page shows it and gives you a slider for every setting. Moving a slider changes the animation straight away.
 
+## The website version
+The same tool also runs online at **https://pixie-paw.github.io/mycelium-dynamics/**, with no server. The page loads Python into the browser with [Pyodide](https://pyodide.org) (web/worker.js) and runs the exact same files from `sim/`, so the physics and the random numbers are identical to the local version. The first visit takes a few seconds to load Python, after that the browser keeps it. Every merge to main republishes the site (.github/workflows/pages.yml).
+
+Online there's no settings-live.json, so use the **Copy settings** button in the top bar and paste the text instead. Locally you can try the browser version too with http://localhost:8765/?browser.
+
 ## Running it
 
 You need Python 3.9 or newer. The first time:
@@ -161,6 +166,8 @@ The **Look** menu in the top bar switches how the hyphae are drawn: **Lines** (t
 Whenever a setting changes, the server writes all the current settings of the page to `settings-live.json` (not in git). So if you like what you see, the settings that made it are in that file, and they can be turned into a preset.
 
 ## Files
+- `sim/session.py`: one running model and the messages it understands, shared by app.py and the website.
+- `web/worker.js`: runs the Python model in the browser for the website.
 - `web/filament.js`: the Filament look (drawing only).
 
 - `sim/params.py` has every setting with its range, unit and explanation. The sliders are built from this list, so a new setting here gets a slider automatically.
