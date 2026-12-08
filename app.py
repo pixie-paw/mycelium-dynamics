@@ -18,20 +18,9 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from sim.mycelium import Mycelium
-from sim.organism import Organism, PARAMS as ORGANISM_PARAMS
-from sim.params import PARAMS, LAYOUT
-from sim.interactions import StoneInteractions, PARAMS as INTERACTION_PARAMS
-from sim.forms import Forms, PARAMS as FORMS_PARAMS
-
-# which model a page gets: v1 and v2 draw the natural model, v3 the organisms
-# both get the stone interaction templates
-MODELS = {"natural": (Mycelium, PARAMS + INTERACTION_PARAMS),
-          "organism": (Organism, ORGANISM_PARAMS + INTERACTION_PARAMS),
-          "forms": (Forms, FORMS_PARAMS)}        # v4: natural growth forms, no stone templates and no footsteps
+from sim.session import Session, FPS
 
 HERE = Path(__file__).parent
-FPS = 30
 app = FastAPI()
 app.mount("/web", StaticFiles(directory=HERE / "web"), name="web")
 
@@ -52,67 +41,30 @@ def index():
 @app.websocket("/ws")
 async def ws(sock: WebSocket, model: str = "natural"):
     await sock.accept()
-    kind, params = MODELS.get(model, MODELS["natural"])
-    model = kind()
-    interactive = not isinstance(model, Forms)
-    for p in INTERACTION_PARAMS:
-        model.P.setdefault(p["id"], p["value"])
-    stones = StoneInteractions()
-    await sock.send_text(json.dumps(dict(type="setup", params=params, layout=LAYOUT)))
-    paused = False
 
-    def snapshot():
+    def snapshot(settings):
         """The page's current settings, saved to settings-live.json, so they can be looked at (or turned into a preset)."""
         try:
-            (HERE / "settings-live.json").write_text(json.dumps(dict(model=sockModel, values=model.P), indent=1, default=str))
+            (HERE / "settings-live.json").write_text(json.dumps(settings, indent=1, default=str))
         except OSError:
             pass
-    sockModel = "forms" if isinstance(model, Forms) else "organism" if isinstance(model, Organism) else "natural"
+    s = Session(model, on_change=snapshot)
+    await sock.send_text(s.setup())
 
     async def receive():
-        nonlocal paused
         while True:
-            msg = json.loads(await sock.receive_text())
-            kind = msg.get("type")
-            if kind == "param":
-                model.P[msg["id"]] = msg["value"]
-                snapshot()
-            elif kind == "params":                      # a whole set at once (after a page reload)
-                model.P.update(msg["values"])
-                snapshot()
-            elif kind == "step":
-                model.footstep(msg["x"], msg["y"])
-                z = LAYOUT["interaction"]
-                if interactive and z["x"] <= msg["x"] <= z["x"] + z["w"] and z["y"] <= msg["y"] <= z["y"] + z["h"]:
-                    stones.footstep(model, msg["x"], msg["y"])
-            elif kind == "stones":                     # which stones are active: {"type":"stones","ids":["k1","k3"]}
-                stones.set_active(msg.get("ids", []))
-            elif kind == "touch":                      # one stone on or off (the ESP32 hook)
-                ids = [i for i in stones.active if i != msg["id"]]
-                stones.set_active(ids + ([msg["id"]] if msg["on"] else []))
-            elif kind == "reset":
-                model.reset()
-                stones.reset()
-            elif kind == "pause":
-                paused = bool(msg["on"])
+            s.handle(await sock.receive_text())
 
     rx = asyncio.create_task(receive())
     try:
         dt = 1 / FPS
         while not rx.done():
             t0 = time.perf_counter()
-            if not paused:
-                model.step(dt)
-                if interactive:
-                    stones.step(model, dt)
-            if model.n < 40000 or model.steps % 2 == 0 or paused:   # big pictures: every other step is enough
-                await sock.send_bytes(model.frame())
-            if model.steps % 15 == 0 or paused:
-                st = model.stats()
-                st["ms"] = round((time.perf_counter() - t0) * 1000, 1)
-                st["zone"] = getattr(model, "bond_zone", [])
-                st["idle"] = [getattr(model, "idle_stone", None), getattr(model, "idle_phase", "")]   # the bond zone outline, if "Show the zone" is on
-                await sock.send_text(json.dumps(dict(type="stats", **st)))
+            frame, stats = s.tick(dt)
+            if frame is not None:
+                await sock.send_bytes(frame)
+            if stats is not None:
+                await sock.send_text(stats)
             await asyncio.sleep(max(0.0, dt - (time.perf_counter() - t0)))
     except (WebSocketDisconnect, RuntimeError):
         pass

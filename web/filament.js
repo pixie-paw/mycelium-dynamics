@@ -18,8 +18,8 @@
     { id: "line", label: "Line width", min: 0.25, max: 2, step: 0.05, value: 0.5, unit: "px", hint: "How thick one hairline is drawn." },
     { id: "alpha", label: "Line opacity", min: 0.05, max: 1, step: 0.05, value: 0.4, hint: "How see-through each line is. Lower makes single lines faint and bundles stand out." },
     { id: "beads", label: "Beads at the ends", type: "toggle", value: true, hint: "A small dot where every hypha ends." },
-    { id: "bead", label: "Bead size", min: 0.5, max: 4, step: 0.1, value: 1.4, unit: "px" },
-    { id: "bead_alpha", label: "Bead opacity", min: 0.1, max: 1, step: 0.05, value: 0.9 },
+    { id: "bead", label: "Bead size", min: 0.5, max: 4, step: 0.1, value: 1.4, unit: "px", hint: "How big the dot at the end of a hypha is." },
+    { id: "bead_alpha", label: "Bead opacity", min: 0.1, max: 1, step: 0.05, value: 0.9, hint: "How see-through the beads are." },
   ];
   const values = {};
   const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
