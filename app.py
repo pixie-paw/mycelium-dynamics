@@ -3,9 +3,10 @@
     .venv/bin/python app.py        then open http://localhost:8765
 
 The model runs here in Python. The page only draws what it gets and sends back what you do:
-slider changes, footsteps (mouse in the interaction zone), stone touches, Reset and Pause.
-Later the stone touches can come from the ESP32s instead of the mouse: anything that sends
-{"type": "touch", "id": "k1", "on": true} over the websocket works.
+slider changes, footsteps (mouse in the interaction zone), which stones are active, Reset and Pause.
+For now the stones are switched on in the page. Later they can come from the ESP32s: anything that sends
+{"type": "touch", "id": "k1", "on": true} (one stone) or {"type": "stones", "ids": ["k1", "k2"]} (all of
+them) over the websocket works. What an active stone does is set by the templates in sim/interactions.py.
 """
 import asyncio
 import json
@@ -20,9 +21,12 @@ from fastapi.staticfiles import StaticFiles
 from sim.mycelium import Mycelium
 from sim.organism import Organism, PARAMS as ORGANISM_PARAMS
 from sim.params import PARAMS, LAYOUT
+from sim.interactions import StoneInteractions, PARAMS as INTERACTION_PARAMS
 
 # which model a page gets: v1 and v2 draw the natural model, v3 the organisms
-MODELS = {"natural": (Mycelium, PARAMS), "organism": (Organism, ORGANISM_PARAMS)}
+# both get the stone interaction templates
+MODELS = {"natural": (Mycelium, PARAMS + INTERACTION_PARAMS),
+          "organism": (Organism, ORGANISM_PARAMS + INTERACTION_PARAMS)}
 
 HERE = Path(__file__).parent
 FPS = 30
@@ -40,8 +44,19 @@ async def ws(sock: WebSocket, model: str = "natural"):
     await sock.accept()
     kind, params = MODELS.get(model, MODELS["natural"])
     model = kind()
+    for p in INTERACTION_PARAMS:
+        model.P.setdefault(p["id"], p["value"])
+    stones = StoneInteractions()
     await sock.send_text(json.dumps(dict(type="setup", params=params, layout=LAYOUT)))
     paused = False
+
+    def snapshot():
+        """The page's current settings, saved to settings-live.json, so they can be looked at (or turned into a preset)."""
+        try:
+            (HERE / "settings-live.json").write_text(json.dumps(dict(model=sockModel, values=model.P), indent=1, default=str))
+        except OSError:
+            pass
+    sockModel = "organism" if isinstance(model, Organism) else "natural"
 
     async def receive():
         nonlocal paused
@@ -50,17 +65,23 @@ async def ws(sock: WebSocket, model: str = "natural"):
             kind = msg.get("type")
             if kind == "param":
                 model.P[msg["id"]] = msg["value"]
+                snapshot()
             elif kind == "params":                      # a whole set at once (after a page reload)
                 model.P.update(msg["values"])
+                snapshot()
             elif kind == "step":
                 model.footstep(msg["x"], msg["y"])
-            elif kind == "touch":
-                model.touch(msg["id"], bool(msg["on"]))
+                z = LAYOUT["interaction"]
+                if z["x"] <= msg["x"] <= z["x"] + z["w"] and z["y"] <= msg["y"] <= z["y"] + z["h"]:
+                    stones.footstep(model, msg["x"], msg["y"])
+            elif kind == "stones":                     # which stones are active: {"type":"stones","ids":["k1","k3"]}
+                stones.set_active(msg.get("ids", []))
+            elif kind == "touch":                      # one stone on or off (the ESP32 hook)
+                ids = [i for i in stones.active if i != msg["id"]]
+                stones.set_active(ids + ([msg["id"]] if msg["on"] else []))
             elif kind == "reset":
-                touched = set(model.touched)
                 model.reset()
-                for k in touched:
-                    model.touch(k, True)
+                stones.reset()
             elif kind == "pause":
                 paused = bool(msg["on"])
 
@@ -71,10 +92,13 @@ async def ws(sock: WebSocket, model: str = "natural"):
             t0 = time.perf_counter()
             if not paused:
                 model.step(dt)
+                stones.step(model, dt)
             await sock.send_bytes(model.frame())
             if model.steps % 15 == 0 or paused:
                 st = model.stats()
                 st["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+                st["zone"] = getattr(model, "bond_zone", [])
+                st["idle"] = [getattr(model, "idle_stone", None), getattr(model, "idle_phase", "")]   # the bond zone outline, if "Show the zone" is on
                 await sock.send_text(json.dumps(dict(type="stats", **st)))
             await asyncio.sleep(max(0.0, dt - (time.perf_counter() - t0)))
     except (WebSocketDisconnect, RuntimeError):

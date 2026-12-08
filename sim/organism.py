@@ -27,9 +27,9 @@ from .params import PARAMS as BASE_PARAMS, LAYOUT
 COVER_CELL = 0.04
 
 # the natural settings get different starting values in v3, so it starts out looking like an organism
-OVERRIDES = dict(branch_len=7, branch_var=0.4, branch_angle=50, lateral_rate=0.05, max_tips=900,
-                 wiggle=25, self_avoid=1.0, chemotropism=0.3, flow_width=1.2, dieback=0.8,
-                 base_width=0.5, start_tips=14, tip_speed=5, show_tips=False)
+OVERRIDES = dict(branch_len=7, branch_var=0.4, branch_angle=50, lateral_rate=0.0, max_tips=900,
+                 wiggle=25, self_avoid=0.0, chemotropism=0.3, flow_width=1.2, dieback=0.8,
+                 base_width=0.5, start_tips=10, tip_speed=5, show_tips=False)
 
 G = "Organism"
 ORGANISM_PARAMS = [
@@ -47,6 +47,16 @@ ORGANISM_PARAMS = [
          hint="The edge slowly swells and shrinks by this much (a part of its size), so the organism keeps moving once it's settled."),
     dict(id="vein_memory", group=G, label="Vein memory", min=2, max=120, step=1, value=20, unit="s",
          hint="How long a fused hypha stays alive without leading to a growing tip. Short leaves only a few thick veins behind the edge, long keeps a dense web."),
+    dict(id="max_size", group=G, label="Max organism size", min=0.2, max=3, step=0.05, value=0.8, unit="m",
+         hint="The furthest an organism's edge gets from its start (or from its stone's rim), so organisms stay separate shapes."),
+    dict(id="gap", group=G, label="Gap between organisms", min=0, max=80, step=1, value=25, unit="cm",
+         hint="The empty space kept between two organisms. They grow toward each other but stop this far apart, like fungal colonies on a plate. 0 lets them merge."),
+    dict(id="fan_zone", group=G, label="Fan zone", min=0, max=0.95, step=0.05, value=0.6,
+         hint="Tips only split in the outer part of an organism: beyond this part of its radius. 0.6 keeps the inner 60% as clean veins and makes fans in the outer 40%."),
+    dict(id="fan_branch", group=G, label="Fan density", min=1, max=20, step=0.5, value=3, unit="cm",
+         hint="How often tips split in the fan zone (the branch length there). Small makes dense, lacy fans."),
+    dict(id="edge_band", group=G, label="Edge band", min=0, max=15, step=0.5, value=5, unit="cm",
+         hint="Tips that reach the edge may keep growing along it for this far outside it, which draws the rounded rim of each lobe."),
     dict(id="start_size", group=G, label="Start size", min=0.05, max=0.6, step=0.01, value=0.12, unit="m", kind="reset",
          hint="How far the edge is from the start point (or from the stone's rim) when it starts."),
 ]
@@ -109,20 +119,50 @@ class Organism(Mycelium):
             th0 = np.fromiter((tp.h for tp in tips), np.float64, len(tips))
             boost = np.fromiter((tp.boost for tp in tips), np.float64, len(tips))
             ox = np.array([o["x"] for o in self.orgs]); oy = np.array([o["y"] for o in self.orgs])
-            near = np.argmin((tx[:, None] - ox[None, :]) ** 2 + (ty[:, None] - oy[None, :]) ** 2, axis=1)
+            base = np.array([o["base"] for o in self.orgs]); phase = np.array([o["phase"] for o in self.orgs])
+            # distance from each tip to the rim of each organism's start (the stone, or the start point)
+            pd = np.hypot(tx[:, None] - ox[None, :], ty[:, None] - oy[None, :]) - base[None, :]
+            order = np.argsort(pd, axis=1)
+            near = order[:, 0]
+            rows = np.arange(len(tips))
+            # how much further the second closest organism is: small means the tip is in no man's land
+            margin = pd[rows, order[:, 1]] - pd[rows, near] if len(self.orgs) > 1 else np.full(len(tips), 1e9)
             dx, dy = tx - ox[near], ty - oy[near]
             th, r = np.arctan2(dy, dx), np.hypot(dx, dy)
-            # the edge of each tip's organism, in the tip's direction
+            # the edge of each tip's organism, in the tip's direction, never bigger than "Max organism size"
             R = np.array([o["R"] * (1 + user["breathing"] * math.sin(self.t * TAU / 9 + o["breath"])) for o in self.orgs])
-            base = np.array([o["base"] for o in self.orgs]); phase = np.array([o["phase"] for o in self.orgs])
             k = int(user["lobes"])
-            edge = R[near] * (1 + user["lobe_depth"] * np.cos(k * (th - phase[near])) if k > 0 else 1) + base[near]
-            if user["outward"] > 0:
-                th0 = th0 + np.sin(th - th0) * user["outward"] * dts
-                for tp, h in zip(tips, th0.tolist()):
-                    tp.h = h
-            for i in np.nonzero((r > edge) & (boost <= 0))[0].tolist():
-                held.add(id(tips[i]))
+            lobe = (1 + user["lobe_depth"] * np.cos(k * (th - phase[near]))) if k > 0 else 1.0
+            edge = base[near] + np.minimum(R[near] * lobe, user["max_size"] * lobe)
+            band = user["edge_band"] / 100.0
+            inside = r <= edge
+            in_band = (r > edge) & (r <= edge + band)
+            free = boost > 0
+            # inside: keep pointing outward. In the band: run along the edge (that draws the rim of the fans)
+            want = np.where(in_band, th + np.where(np.sin(th0 - th) >= 0, 1, -1) * (math.pi / 2), th)
+            turn = np.where(in_band, 3.0, user["outward"])
+            th0 = th0 + np.sin(want - th0) * turn * dts
+            # branching only happens in the outer part of the organism: thin veins inside, dense fans at the edge
+            fan = r > base[near] + (edge - base[near]) * user["fan_zone"]
+            fan_len = user["fan_branch"] / 100.0
+            gap = user["gap"] / 100.0
+            # around an active stone the stone interaction decides the direction, not the organism
+            inzone = np.zeros(len(tips), bool)
+            for (zx, zy, zr) in getattr(self, "stone_zones", []):
+                inzone |= np.hypot(tx - zx, ty - zy) <= zr
+            for i, tp in enumerate(tips):
+                if inzone[i] or tp.fast > 1.0:     # (fast = inside the bond zone between stones)
+                    continue
+                tp.h = float(th0[i])
+                if fan[i]:
+                    if tp.to_branch > fan_len:
+                        tp.to_branch = fan_len * (0.5 + self.rng.random())
+                elif tp.to_branch < 0.02:
+                    tp.to_branch = 0.02              # no splitting in the inner part
+                if free[i]:
+                    continue                          # a signal lets a tip break out of everything
+                if not (inside[i] or in_band[i]) or margin[i] < gap:
+                    held.add(id(tp))
         self._held = held
 
         # fusions only keep a hypha alive for a while (in v1 they do forever). So hyphae that don't lead
@@ -154,6 +194,8 @@ class Organism(Mycelium):
         m = np.full(n, -1, np.int64)
         m[keep] = np.arange(len(keep))
         k = len(keep)
+        self.compactions = getattr(self, "compactions", 0) + 1
+        self.last_map = m                                   # old index -> new index, for anyone holding node numbers
         for arr in (self.nx, self.ny, self.width, self.owner, self.fused, self.sig_t, self.sig_a):
             arr[:k] = arr[keep]
         self.sig_src[:k] = self.sig_src[keep]

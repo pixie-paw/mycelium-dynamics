@@ -1,4 +1,4 @@
-// The page: draws what the Python model sends, and sends back sliders, footsteps and stone touches.
+// The page: draws what the Python model sends, and sends back sliders, footsteps and which stones are active.
 // No glow anywhere: plain lines, the signal only changes their colour.
 
 const cv = document.getElementById("floor"), ctx = cv.getContext("2d");
@@ -13,7 +13,7 @@ const GROUP_NOTES = {
   Signal: "An excitation sends a signal along the hyphae (not through the air).",
   Response: "What a tip does while the signal is on it.",
   Footsteps: "People are only tracked in the interaction zone.",
-  Stones: "Touching a stone lid (ESP32) on the main canvas.",
+  Stones: "Used by the \"Pulse and feed\" stone template (in Stone interaction at the top).",
   Start: "Only used when you press Reset.",
   View: "Only changes the drawing.",
   Organism: "v3 only: every start point grows as one organism with an edge, and the floor never gets fuller than Max coverage.",
@@ -47,7 +47,85 @@ fetch("/web/presets.json").then(r => r.json()).then(d => { PRESETS = d.presets; 
 const sync = {};                      // id -> functions that update every copy of that control
 
 let sock, PARAMS = [], LAYOUT = null, values = {}, pendingReset = new Set();
-let frame = null, paused = false, steps = [], touched = new Set();
+let frame = null, paused = false, steps = [], zone = [], idle = [null, ""];   // zone: the bond zone outline (when shown)
+
+// ---------------- active stones (switched on in the panel, later by the ESP32s) ----------------
+const STONES_KEY = "mycelium-dynamics-stones", STONE_IDS = ["k1", "k2", "k3", "k4"];
+const SG = "Stone interaction";
+let active = JSON.parse(localStorage.getItem(STONES_KEY) || "[]").filter(i => STONE_IDS.includes(i));   // oldest first
+let picked = active.length ? active : ["k1", "k2"];   // the last stones you picked, used by the Touch buttons
+function setActive(ids) {
+  active = ids;
+  if (ids.length) picked = ids;
+  localStorage.setItem(STONES_KEY, JSON.stringify(active));
+  send({ type: "stones", ids: active });
+  markStones();
+}
+// how many stones: keep the newest ones, or add the next free stones in order
+function setCount(n) {
+  const base = active.length ? active : picked;
+  let ids = base.slice(Math.max(0, base.length - n));
+  for (const id of STONE_IDS) if (ids.length < n && !ids.includes(id)) ids.push(id);
+  setActive(ids);
+}
+// picking a stone keeps the count the same: it replaces the stone that was picked longest ago
+function pickStone(id) {
+  if (!active.length) {                           // all off: only change which stones the Touch buttons use
+    if (!picked.includes(id)) { picked = [...picked.slice(1), id]; markStones(); }
+    return;
+  }
+  if (active.includes(id)) return;
+  setActive([...active.slice(1), id]);
+}
+// a visitor's touch: the picked stones go on for a few seconds, then off again
+let touchTimer = null, touchTick = null;
+function touchFor(sec) {
+  clearTimeout(touchTimer); clearInterval(touchTick);
+  const ids = picked, wasOn = active.length > 0;
+  if (wasOn) setActive([]);                       // let go first, so the touch starts fresh
+  setTimeout(() => {
+    setActive(ids);
+    const end = performance.now() + sec * 1000;
+    const show = () => {
+      const left = Math.max(0, (end - performance.now()) / 1000);
+      for (const b of panel.querySelectorAll(".stone-touch button"))
+        b.textContent = +b.dataset.s === sec ? `${left.toFixed(1)} s…` : `${b.dataset.s} s`;
+    };
+    show(); touchTick = setInterval(show, 100);
+    touchTimer = setTimeout(() => {
+      clearInterval(touchTick); setActive([]);
+      for (const b of panel.querySelectorAll(".stone-touch button")) b.textContent = `${b.dataset.s} s`;
+    }, sec * 1000);
+  }, wasOn ? 300 : 0);
+}
+function markStones() {
+  for (const b of panel.querySelectorAll(".stone-count button")) b.classList.toggle("on", +b.dataset.n === active.length);
+  for (const b of panel.querySelectorAll(".stone-chips button")) {
+    // while all stones are off, the chips show (dimmer) which stones a Touch button will use
+    b.classList.toggle("on", active.includes(b.dataset.id));
+    b.classList.toggle("picked", !active.length && picked.includes(b.dataset.id));
+  }
+}
+function stoneBox() {
+  const box = document.createElement("section"); box.className = "key stones-box";
+  box.innerHTML = `<h2>Stone interaction <button class="mini" title="Put only the stone settings back to their defaults (the rest stays)">Defaults</button></h2>
+    <div class="group-note">Pick how many stones and which ones: they stay on. Or press a <b>Touch</b> button to put a hand on the picked stones for 1, 3 or 10 seconds, like a visitor would. The templates below say what a stone does, and they can be on together.</div>
+    <div class="stone-count">${["Off", 1, 2, 3, 4].map((t, n) => `<button data-n="${n}">${t}</button>`).join("")}</div>
+    <div class="stone-chips">${STONE_IDS.map(id => `<button data-id="${id}" title="Make ${id} one of the active stones">${id}</button>`).join("")}</div>
+    <div class="idle-state"></div>
+    <div class="stone-touch"><span>Touch</span>${[1, 3, 10].map(t => `<button data-s="${t}" title="Switch the picked stones on for ${t} s, then off">${t} s</button>`).join("")}</div>`;
+  box.querySelectorAll(".stone-count button").forEach(b => b.onclick = () => setCount(+b.dataset.n));
+  box.querySelectorAll(".stone-chips button").forEach(b => b.onclick = () => pickStone(b.dataset.id));
+  box.querySelector("h2 .mini").onclick = () => {
+    const vals = {};
+    for (const p of PARAMS.filter(q => q.group === SG)) values[p.id] = vals[p.id] = p.value;
+    localStorage.setItem(KEY, JSON.stringify(values));
+    send({ type: "params", values: vals }); buildPanel();
+  };
+  box.querySelectorAll(".stone-touch button").forEach(b => b.onclick = () => touchFor(+b.dataset.s));
+  for (const p of PARAMS.filter(q => q.group === SG)) box.appendChild(row(p));
+  return box;
+}
 
 // ---------------- half floats (the segments come as float16 to keep frames small) ----------------
 const F16 = new Float32Array(65536);
@@ -89,9 +167,14 @@ function connect() {
       buildPanel(); resize();
       send({ type: "params", values });
       send({ type: "reset" });
-      for (const id of touched) send({ type: "touch", id, on: true });
+      send({ type: "stones", ids: active });
       if (paused) send({ type: "pause", on: true });
     } else if (m.type === "stats") {
+      zone = m.zone || [];
+      idle = m.idle || [null, ""];
+      const ie = panel.querySelector(".idle-state");
+      if (ie) ie.textContent = idle[0] ? `Idle cycle: ${idle[0]} is ${{ grow: "blooming", show: "showing its bloom", fade: "fading" }[idle[1]] || idle[1]}`
+        : values.idle_on ? (active.length ? "Idle cycle: waiting, a stone is touched" : "Idle cycle: starting…") : "Idle cycle is off";
       // while paused the model doesn't step, so "ms/step" would only measure packing the picture: say "paused" instead
       const end = paused ? "paused" : `${m.ms} ms/step`;
       statusEl.textContent = `${m.t.toFixed(1)} s · ${m.tips} tips · ${m.nodes} nodes · ${m.fused} fusions · ${end}`;
@@ -131,9 +214,10 @@ function buildPanel() {
   }
   if (modelOf(view) === "natural") panel.prepend(presetBox());   // the 4 presets are for the natural model
   if (view === "pointcloud" && window.PointCloud) panel.prepend(PointCloud.panel(row));
+  panel.prepend(stoneBox());                                       // the stone switches always sit on top
   panel.appendChild(key);
   const groups = {};
-  for (const p of PARAMS) (groups[p.group] = groups[p.group] || []).push(p);
+  for (const p of PARAMS) if (p.group !== SG) (groups[p.group] = groups[p.group] || []).push(p);
   for (const [g, list] of Object.entries(groups)) {
     const det = document.createElement("details");
     if (OPEN.has(g)) det.open = true;
@@ -141,6 +225,7 @@ function buildPanel() {
     for (const p of list) det.appendChild(row(p));
     panel.appendChild(det);
   }
+  markStones();
 }
 // a slider, toggle or dropdown for one setting. onSet and store are for settings that only live
 // in the browser (the point cloud look): they're not sent to the model.
@@ -270,12 +355,13 @@ function toWorld(e) {
   return [(e.clientX - r.left) / S, (e.clientY - r.top) / S];
 }
 const inZone = ([x, y]) => { const z = LAYOUT.interaction; return x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h; };
-function stoneAt([x, y]) {
-  for (const s of LAYOUT.stones) if (Math.hypot(s.x - x, s.y - y) < LAYOUT.stone_r) return s;
-  return null;
-}
 
 // ---------------- footsteps from the mouse ----------------
+// the "Footsteps" switch in the top bar: off means the mouse makes no footsteps at all (remembered in the browser)
+const STEPS_KEY = "mycelium-dynamics-steps-on", stepsBox = document.getElementById("steps-on");
+let stepsOn = localStorage.getItem(STEPS_KEY) !== "off";
+stepsBox.checked = stepsOn;
+stepsBox.onchange = () => { stepsOn = stepsBox.checked; localStorage.setItem(STEPS_KEY, stepsOn ? "on" : "off"); };
 const STRIDE = 0.35;                  // metres of mouse travel per footstep
 let last = null, walked = 0, side = 1;
 function step(x, y, hx, hy) {
@@ -288,8 +374,8 @@ function step(x, y, hx, hy) {
 cv.addEventListener("mousemove", e => {
   if (!LAYOUT) return;
   const p = toWorld(e);
-  cv.style.cursor = stoneAt(p) ? "pointer" : "crosshair";
-  if (!inZone(p) || e.shiftKey) { last = null; return; }
+  cv.style.cursor = inZone(p) && !stepsOn ? "default" : "crosshair";
+  if (!stepsOn || !inZone(p) || e.shiftKey) { last = null; return; }
   if (last) {
     const dx = p[0] - last[0], dy = p[1] - last[1], d = Math.hypot(dx, dy);
     walked += d;
@@ -300,12 +386,8 @@ cv.addEventListener("mousemove", e => {
 cv.addEventListener("mouseleave", () => { last = null; });
 cv.addEventListener("click", e => {
   if (!LAYOUT) return;
-  const p = toWorld(e), s = stoneAt(p);
-  if (s) {
-    const on = !touched.has(s.id);
-    on ? touched.add(s.id) : touched.delete(s.id);
-    send({ type: "touch", id: s.id, on });
-  } else if (inZone(p)) {
+  const p = toWorld(e);
+  if (stepsOn && inZone(p)) {
     send({ type: "step", x: p[0], y: p[1] });
     steps.push({ x: p[0], y: p[1], t: performance.now() });
   }
@@ -381,16 +463,23 @@ function draw() {
     ctx.beginPath(); ctx.arc(s.x * S, s.y * S, values.contact * S * (0.5 + 0.5 * (1 - a)), 0, 7); ctx.stroke();
   }
 
+  // the fast bond zone between the active stones: one faint thin line, only with "Show the zone" on
+  if (zone.length && active.length) {
+    ctx.strokeStyle = "rgba(220,214,200,0.28)"; ctx.lineWidth = 1;
+    for (const poly of zone) {
+      ctx.beginPath();
+      poly.forEach(([x, y], i) => i ? ctx.lineTo(x * S, y * S) : ctx.moveTo(x * S, y * S));
+      ctx.closePath(); ctx.stroke();
+    }
+  }
+
   // stones, drawn on top so the hyphae start at their edge
   for (const s of LAYOUT.stones) {
-    const on = touched.has(s.id);
-    ctx.fillStyle = on ? "#3a2618" : "#202020"; ctx.strokeStyle = on ? "#e08a4a" : "#555"; ctx.lineWidth = on ? 2 : 1;
+    // an active stone only gets a lighter outline and label, nothing around it
+    const on = active.includes(s.id) || idle[0] === s.id;
+    ctx.fillStyle = "#202020"; ctx.strokeStyle = on ? "#bdb5a6" : "#555"; ctx.lineWidth = on ? 1.5 : 1;
     ctx.beginPath(); ctx.arc(s.x * S, s.y * S, LAYOUT.stone_r * S, 0, 7); ctx.fill(); ctx.stroke();
-    if (on) {
-      ctx.strokeStyle = "rgba(224,138,74,0.35)"; ctx.setLineDash([3, 5]);
-      ctx.beginPath(); ctx.arc(s.x * S, s.y * S, (LAYOUT.stone_r + values.stone_reach) * S, 0, 7); ctx.stroke(); ctx.setLineDash([]);
-    }
-    ctx.fillStyle = on ? "#f0b080" : "#888"; ctx.font = "11px system-ui"; ctx.textAlign = "center";
+    ctx.fillStyle = on ? "#e8e0d0" : "#888"; ctx.font = "11px system-ui"; ctx.textAlign = "center";
     ctx.fillText(s.id, s.x * S, s.y * S + 4); ctx.textAlign = "left";
   }
 }

@@ -23,13 +23,16 @@
       <label class="speed" title="Makes everything grow and react faster or slower at once, without changing how it grows. Same as 'Time speed' in Growth.">
         Growth speed <input id="speed" type="range" min="0.1" max="5" step="0.1" value="1"> <span id="speed-val">1.0×</span>
       </label>
+      <label class="steps-toggle" title="Turns the mouse footsteps in the interaction zone on or off. When it's off, moving or clicking there does nothing.">
+        <input id="steps-on" type="checkbox" checked> Footsteps
+      </label>
       <span id="status">connecting…</span>
     </header>
     <div id="readouts" title="Hover a number to see what it means"></div>
     <div id="stage"><canvas id="floor"></canvas></div>
     <p class="help">
       Move the mouse over the <b>interaction zone</b> (left) to walk: every stride is a footstep. Click there for a single step.
-      Click a <b>stone</b> on the main canvas to touch it, click again to let go. Hold <b>Shift</b> while moving to walk without stepping.
+      Hold <b>Shift</b> while moving to walk without stepping. Switch the <b>stones</b> on in Stone interaction at the top of the panel.
     </p>
   </main>
   <aside id="panel"></aside>
