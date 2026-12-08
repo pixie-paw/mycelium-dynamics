@@ -98,3 +98,5 @@ header { flex-wrap: wrap; row-gap: 8px; }
 .stone-touch button { flex: 1; padding: 4px 0; font-variant-numeric: tabular-nums; }
 .key h2 .mini { float: right; font-size: 11px; font-weight: 400; padding: 1px 7px; }
 .idle-state { color: #c8b8a4; font-size: 12px; margin: 4px 0 2px; min-height: 16px; }
+.look-pick { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #3a3a3a; border-radius: 6px; color: #ccc; white-space: nowrap; flex-shrink: 0; }
+.look-pick select { background: #262626; color: #ddd; border: 1px solid #3a3a3a; border-radius: 4px; padding: 1px 4px; font: inherit; }

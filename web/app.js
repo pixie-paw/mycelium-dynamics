@@ -225,6 +225,7 @@ function buildPanel() {
   }
   if (modelOf(view) === "natural") panel.prepend(presetBox());   // the 4 presets are for the natural model
   if (view === "pointcloud" && window.PointCloud) panel.prepend(PointCloud.panel(row));
+  if (view !== "pointcloud" && look === "filament" && window.Filament) panel.prepend(Filament.panel(row));
   if (modelOf(view) !== "forms") panel.prepend(stoneBox());        // the stone switches sit on top (not in v4)
   panel.appendChild(key);
   const groups = {};
@@ -367,6 +368,12 @@ function toWorld(e) {
 }
 const inZone = ([x, y]) => { const z = LAYOUT.interaction; return x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h; };
 
+// ---------------- the "Look" switch in the top bar: plain lines or the filament drawing ----------------
+const LOOK_KEY = "mycelium-dynamics-look", lookSel = document.getElementById("look");
+let look = localStorage.getItem(LOOK_KEY) || "lines";
+lookSel.value = look;
+lookSel.onchange = () => { look = lookSel.value; localStorage.setItem(LOOK_KEY, look); if (PARAMS.length) buildPanel(); };
+
 // ---------------- footsteps from the mouse ----------------
 // the "Footsteps" switch in the top bar: off means the mouse makes no footsteps at all (remembered in the browser)
 const STEPS_KEY = "mycelium-dynamics-steps-on", stepsBox = document.getElementById("steps-on");
@@ -436,8 +443,11 @@ function draw() {
   ctx.fillStyle = "#555"; ctx.font = "11px system-ui";
   ctx.fillText("interaction zone", 8, 16); ctx.fillText("main canvas", (z.x + z.w) * S + 8, 16);
 
+  // hyphae in the filament look: hairlines, bundles and beads (filament.js)
+  const fil = !pc && look === "filament" && window.Filament;
+  if (f && fil) Filament.render(ctx, f, S);
   // hyphae: grouped by thickness and signal so we only stroke a few paths
-  if (f && !pc) {
+  if (f && !pc && !fil) {
     const seg = f.seg, buckets = new Map();
     for (let i = 0; i < f.ns; i++) {
       const o = i * 6, w = Math.max(0.5, Math.round(seg[o + 4] * MM * 2) / 2), s = Math.min(4, Math.round(seg[o + 5] * 4));
