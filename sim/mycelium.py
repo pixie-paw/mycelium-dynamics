@@ -297,7 +297,7 @@ class Mycelium:
                     continue
                 tip.node = node
                 # fusing: is there a node of another hypha right here?
-                if P["fuse"]:
+                if P["fuse"] and tip.goal is None:    # (footstep hyphae only join where they're headed)
                     o = self._near_node(nx, ny, fuse_d, tip)
                     if o >= 0:
                         self.adj[node].append(o)

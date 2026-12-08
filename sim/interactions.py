@@ -35,7 +35,9 @@ Templates
 
 "Footsteps grow toward the stone" (seek_*)
     A footstep in the interaction zone sprouts a few hyphae at the foot that grow toward a stone: a touched
-    stone if there is one (the closest), otherwise the stone that is blooming in the idle cycle.
+    stone if there is one (the closest), otherwise the stone that is blooming in the idle cycle. A step close
+    to the last one (in distance and time) is the same person: the hyphae of their last step then grow into
+    the new step (no new hyphae), so one person draws one path. When they stop, the path grows on to the stone.
 
 "Pulse and feed" (pulse_on)
     The stone behaviour from before: an active stone feeds the floor around it and sends a signal pulse
@@ -438,7 +440,15 @@ class Seek:
              hint="How much faster the footstep hyphae grow than the rest, so people see them leave their feet."),
         dict(id="seek_pull", group=G, label="Pull toward the stone", min=0, max=8, step=0.1, value=2.5,
              hint="How hard they turn toward the stone. Low lets them wander on the way, high makes straight lines."),
+        dict(id="seek_join", group=G, label="Same person within", min=0, max=1.5, step=0.05, value=0.8, unit="m",
+             hint="A step this close to the last step (and within 'Steps of one walk') counts as the same person. Then no new hyphae start: the ones from their first step grow on from step to step, so one person draws one path. When they stop walking, the path grows on toward the stone. 0 turns this off."),
+        dict(id="seek_gap", group=G, label="Steps of one walk", min=0.3, max=5, step=0.1, value=2, unit="s",
+             hint="How much time can pass between two steps of the same person."),
     ]
+
+    def __init__(self):
+        self.people = []                                 # the last step of every person walking now
+        self.next_pid = 0
 
     def target(self, model, active, x, y):
         st = [s for s in model.L["stones"] if s["id"] in active]
@@ -454,34 +464,78 @@ class Seek:
         s = self.target(model, active, x, y)
         if s is None:
             return
-        aim = math.atan2(s["y"] - y, s["x"] - x)
+        # is this the next step of someone who's already walking?
+        join, gap = _p(model, "seek_join", 0.8), _p(model, "seek_gap", 2)
+        self._forget(model, gap)
+        near = [p for p in self.people if math.hypot(p["x"] - x, p["y"] - y) <= join]
+        if near:
+            # yes: no new hyphae. The ones this person already has grow on to the new step, making a path.
+            person = min(near, key=lambda p: math.hypot(p["x"] - x, p["y"] - y))
+            person.update(x=x, y=y, t=model.t)
+            for tp in model.tips:
+                if tp.goal is not None and tp.goal[-1] == person["pid"]:
+                    tp.goal = ("foot", x, y, person["pid"])
+            return
+        # a new person: a few hyphae at the foot. While they walk these only follow their steps.
         node = model._add_node(x, y, -1, -1)
         if node < 0:
             return
-        for _ in range(int(_p(model, "seek_tips", 5))):
+        self.next_pid += 1
+        pid = self.next_pid
+        self.people.append(dict(pid=pid, x=x, y=y, t=model.t))
+        aim = math.atan2(s["y"] - y, s["x"] - x)
+        for _ in range(int(_p(model, "seek_tips", 4))):
             before = len(model.tips)
             model._add_tip(x, y, aim + model.rng.uniform(-0.9, 0.9), node)
             if len(model.tips) > before:
-                model.tips[-1].goal = s["id"]
+                model.tips[-1].goal = ("stone", s["id"], pid)
+
+    def _forget(self, model, gap):
+        """People who haven't stepped for a while stopped walking: their path now grows on toward the stone."""
+        gone = {p["pid"]: p for p in self.people if model.t - p["t"] > gap}
+        if not gone:
+            return
+        self.people = [p for p in self.people if p["pid"] not in gone]
+        for tp in model.tips:
+            if tp.goal is not None and tp.goal[0] != "stone" and tp.goal[-1] in gone:
+                p = gone[tp.goal[-1]]
+                s = self.target(model, [], p["x"], p["y"]) or min(model.L["stones"], key=lambda q: (q["x"] - p["x"]) ** 2 + (q["y"] - p["y"]) ** 2)
+                tp.goal = ("stone", s["id"], tp.goal[-1])
 
     def step(self, model, active, dt):
         stones = {s["id"]: s for s in model.L["stones"]}
         r = model.L["stone_r"]
         pull, fast = _p(model, "seek_pull", 2.5), float(_p(model, "seek_speed", 6))
+        self._forget(model, _p(model, "seek_gap", 2))
         for tp in model.tips:
-            if tp.goal is None:
+            g = tp.goal
+            if g is None:
                 continue
-            s = stones[tp.goal]
-            d = math.hypot(s["x"] - tp.x, s["y"] - tp.y)
-            if d < r + 0.06:
-                tp.goal = None                            # arrived: from here on it's a normal hypha
+            if g[0] == "wait":                            # reached the newest step: waits there for the next one
+                tp.fast, tp.to_branch = 0.0, 1.0
+                tp.energy = max(tp.energy, 1.0)
                 continue
-            want = math.atan2(s["y"] - tp.y, s["x"] - tp.x)
-            tp.h += math.sin(want - tp.h) * pull * dt
-            tp.fast = max(tp.fast, fast)
+            if g[0] == "foot":
+                gx, gy = g[1], g[2]
+                if math.hypot(gx - tp.x, gy - tp.y) < 0.04:
+                    tp.goal = ("wait",) + g[1:]
+                    tp.fast = 0.0
+                    continue
+                turn, boost = pull * 2, 2.0               # keep up with a walk
+                tp.to_branch = 1.0                        # following steps: no new branches
+            else:
+                st = stones[g[1]]
+                gx, gy = st["x"], st["y"]
+                if math.hypot(gx - tp.x, gy - tp.y) < r + 0.06:
+                    tp.goal = None                        # arrived: from here on it's a normal hypha
+                    continue
+                turn, boost = pull, 1.0
+                if tp.to_branch < 0.15:
+                    tp.to_branch = 0.15 + 0.25 * model.rng.random()   # few, long splits: a few strands, not a sheet
+            want = math.atan2(gy - tp.y, gx - tp.x)
+            tp.h += math.sin(want - tp.h) * turn * dt
+            tp.fast = max(tp.fast, fast * boost)
             tp.energy = max(tp.energy, 1.0)
-            if tp.to_branch < 0.15:
-                tp.to_branch = 0.15 + 0.25 * model.rng.random()   # few, long splits: a few strands, not a sheet
         return []
 
 
